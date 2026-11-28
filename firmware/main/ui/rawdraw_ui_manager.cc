@@ -213,6 +213,7 @@ const char* RawDrawUiManager::GetPageTitle(RawDrawPageId page) {
         case RawDrawPageId::FontDebug:  return "对齐测试";
         case RawDrawPageId::FontMetrics: return "字体指标";
         case RawDrawPageId::APTransfer: return "传图模式";
+        case RawDrawPageId::Schedule:   return "日程";
         default:               return "未知";
     }
 }
@@ -246,6 +247,7 @@ RawDrawUiManager::RawDrawUiManager()
     log_renderer_ = std::make_unique<rawdraw::LogRenderer>();
     yearprogress_renderer_ = std::make_unique<rawdraw::YearProgressRenderer>();
     calendar_renderer_ = std::make_unique<rawdraw::CalendarRenderer>();
+    schedule_renderer_ = std::make_unique<rawdraw::ScheduleRenderer>();
     font_debug_renderer_ = std::make_unique<rawdraw::FontDebugRenderer>();
     font_metrics_renderer_ = std::make_unique<rawdraw::FontMetricsRenderer>();
     ap_transfer_renderer_ = std::make_unique<rawdraw::ApTransferRenderer>();
@@ -551,6 +553,7 @@ rawdraw::PageRenderer* RawDrawUiManager::GetRendererForPage(RawDrawPageId page) 
         case RawDrawPageId::Log:      return log_renderer_.get();
         case RawDrawPageId::YearProgress: return yearprogress_renderer_.get();
         case RawDrawPageId::Calendar:   return calendar_renderer_.get();
+        case RawDrawPageId::Schedule:   return schedule_renderer_.get();
         case RawDrawPageId::FontDebug:  return font_debug_renderer_.get();
         case RawDrawPageId::FontMetrics: return font_metrics_renderer_.get();
         case RawDrawPageId::APTransfer: return ap_transfer_renderer_.get();
@@ -644,8 +647,9 @@ bool RawDrawUiManager::TryDisplayCurrentPhotoRaw4Color() {
     return shown;
 }
 
-const std::array<RawDrawUiManager::QuickSwitchItem, 2>& RawDrawUiManager::GetQuickSwitchItems() {
-    static const std::array<QuickSwitchItem, 2> kItems = {{
+const std::array<RawDrawUiManager::QuickSwitchItem, 3>& RawDrawUiManager::GetQuickSwitchItems() {
+    static const std::array<QuickSwitchItem, 3> kItems = {{
+        {RawDrawPageId::Schedule, "日程", FA_SETTINGS_CALENDAR},
         {RawDrawPageId::Gallery, "相册", FA_SETTINGS_IMAGE},
         {RawDrawPageId::Settings, "设置", FA_SETTINGS_GEAR},
 #if 0

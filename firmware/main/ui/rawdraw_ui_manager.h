@@ -29,6 +29,7 @@
 #include "ui/renderers/rawdraw/font_debug_renderer.h"
 #include "ui/renderers/rawdraw/font_metrics_renderer.h"
 #include "ui/renderers/rawdraw/calendar_renderer.h"
+#include "ui/renderers/rawdraw/schedule_renderer.h"
 #include "ui/renderers/rawdraw/ap_transfer_renderer.h"
 #include "ui/renderers/rawdraw/ap_transfer_server.h"
 #include "rawdraw/rawdraw.h"
@@ -76,6 +77,7 @@ enum class RawDrawPageId {
     FontDebug = 15,
     FontMetrics = 16,
     APTransfer = 17,
+    Schedule = 18,
     Count,
 };
 
@@ -336,6 +338,7 @@ public:
     rawdraw::LogRenderer* GetLogRenderer() { return log_renderer_.get(); }
     rawdraw::YearProgressRenderer* GetYearProgressRenderer() { return yearprogress_renderer_.get(); }
     rawdraw::CalendarRenderer* GetCalendarRenderer() { return calendar_renderer_.get(); }
+    rawdraw::ScheduleRenderer* GetScheduleRenderer() { return schedule_renderer_.get(); }
     rawdraw::FontDebugRenderer* GetFontDebugRenderer() { return font_debug_renderer_.get(); }
     rawdraw::FontMetricsRenderer* GetFontMetricsRenderer() { return font_metrics_renderer_.get(); }
     rawdraw::ApTransferRenderer* GetApTransferRenderer() { return ap_transfer_renderer_.get(); }
@@ -447,6 +450,7 @@ private:
     std::unique_ptr<rawdraw::LogRenderer> log_renderer_;
     std::unique_ptr<rawdraw::YearProgressRenderer> yearprogress_renderer_;
     std::unique_ptr<rawdraw::CalendarRenderer> calendar_renderer_;
+    std::unique_ptr<rawdraw::ScheduleRenderer> schedule_renderer_;
     std::unique_ptr<rawdraw::FontDebugRenderer> font_debug_renderer_;
     std::unique_ptr<rawdraw::FontMetricsRenderer> font_metrics_renderer_;
     std::unique_ptr<rawdraw::ApTransferRenderer> ap_transfer_renderer_;
@@ -502,7 +506,7 @@ private:
     void RestoreQuickSwitchBacking(uint8_t* fb);
     void RedrawQuickSwitchOnly(uint8_t* fb);
     void RefreshRect(const rawdraw::Rect& rect, bool urgent = false);
-    static const std::array<QuickSwitchItem, 2>& GetQuickSwitchItems();
+    static const std::array<QuickSwitchItem, 3>& GetQuickSwitchItems();
     void MarkAllRenderersFullRefresh();
 };
 

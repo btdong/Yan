@@ -4,6 +4,7 @@
 #include "boards/zectrix-s3-epaper-4.2/config.h"
 #include "board.h"
 #include "common/photo_storage.h"
+#include "common/schedule_storage.h"
 #include "display.h"
 #include "settings.h"
 #include "ui/rawdraw_ui_manager.h"
@@ -143,6 +144,15 @@ void Application::Initialize() {
         ESP_LOGI(kTag, "Photo storage ready (%d photos)", photo_get_count());
     } else {
         ESP_LOGW(kTag, "Photo storage init failed");
+    }
+    if (schedule::Init()) {
+        // 日程 API 可能在 httpd 线程写数据，刷新必须回到 UI 线程
+        schedule::SetChangeCallback([this]() {
+            if (rawdraw_ui_manager_) rawdraw_ui_manager_->RequestActivePageRefresh();
+        });
+        ESP_LOGI(kTag, "Schedule storage ready");
+    } else {
+        ESP_LOGW(kTag, "Schedule storage init failed");
     }
 
     auto* lcd = static_cast<CustomLcdDisplay*>(display);
@@ -409,6 +419,14 @@ void Application::OnBootClick() {
     Board::GetInstance().FlashActivityLed();
     if (rawdraw_ui_manager_) {
         rawdraw_ui_manager_->HandleInput(rawdraw::ButtonEvent{rawdraw::ButtonEvent::kBootClick});
+    }
+}
+
+void Application::OnBootDoubleClick() {
+    ESP_LOGI(kTag, "BOOT double click");
+    NoteButtonActivity();
+    if (rawdraw_ui_manager_) {
+        rawdraw_ui_manager_->HandleInput(rawdraw::ButtonEvent{rawdraw::ButtonEvent::kBootDoubleClick});
     }
 }
 

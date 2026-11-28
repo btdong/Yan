@@ -45,6 +45,7 @@ public:
     void OnDownLongPress();
     void OnWifiConfigComboLongPress();
     void OnBootClick();
+    void OnBootDoubleClick();
     void OnBootLongPress();
 
 private:

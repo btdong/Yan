@@ -6,6 +6,7 @@
 #include "ap_transfer_server.h"
 #include "boards/zectrix-s3-epaper-4.2/config.h"
 #include "common/photo_storage.h"
+#include "common/schedule_storage.h"
 #include "settings.h"
 #include "wifi_manager.h"
 
@@ -438,7 +439,7 @@ bool ApTransferServer::StartAccessPoint() {
 
 bool ApTransferServer::StartHttpServer() {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-    config.max_uri_handlers = 12;
+    config.max_uri_handlers = 16;
     config.max_open_sockets = 4;
     config.recv_wait_timeout = 30;  // Large images take time
     config.send_wait_timeout = 10;
@@ -539,6 +540,9 @@ bool ApTransferServer::StartHttpServer() {
         .user_ctx = this
     };
     if (httpd_register_uri_handler(server_, &photo_show_uri) != ESP_OK) return false;
+
+    // 日程 CRUD API 与传图服务共用同一个 httpd 实例
+    schedule::RegisterHttpApi(server_);
 
     ESP_LOGI(kTag, "HTTP server started at http://%s/", ap_ip_.c_str());
     return true;
