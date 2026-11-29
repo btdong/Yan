@@ -5,6 +5,9 @@
 #include "board.h"
 #include "common/photo_storage.h"
 #include "common/schedule_storage.h"
+#include "common/ble_control.h"
+#include "common/bluetooth_manager.h"
+#include "common/ble_gatt_service.h"
 #include "display.h"
 #include "settings.h"
 #include "ui/rawdraw_ui_manager.h"
@@ -153,6 +156,14 @@ void Application::Initialize() {
         ESP_LOGI(kTag, "Schedule storage ready");
     } else {
         ESP_LOGW(kTag, "Schedule storage init failed");
+    }
+
+    // BLE 远程控制：初始化命令层，状态回传走 0xF004 notify（在 GATT 回调里注册）
+    ble_control::Init();
+    if (bluetooth_manager::Init() && bluetooth_manager::Enable()) {
+        ESP_LOGI(kTag, "BLE remote control advertising as InkScreen");
+    } else {
+        ESP_LOGW(kTag, "BLE init/enable failed; remote control unavailable");
     }
 
     auto* lcd = static_cast<CustomLcdDisplay*>(display);
@@ -549,11 +560,19 @@ void Application::EnterManualSleep() {
 
 void Application::Run() {
     while (true) {
+        // 消费 BLE 远程控制命令（必须在 UI 线程执行页面切换）
+        ble_control::Drain();
         if (rawdraw_ui_manager_) {
             rawdraw_ui_manager_->PumpClockRefresh();
         }
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
+}
+
+void Application::RequestManualSleep() {
+    // BLE 深睡唤醒源只有 BOOT 键；先停广播再睡，避免唤醒后状态残留
+    bluetooth_manager::Disable();
+    EnterManualSleep();
 }
 
 bool Application::SetDeviceState(DeviceState state) {

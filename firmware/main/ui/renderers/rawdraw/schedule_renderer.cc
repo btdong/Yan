@@ -181,6 +181,35 @@ std::string ScheduleRenderer::GetStatusBarText() const {
     return buf;
 }
 
+void ScheduleRenderer::GoToDate(int year, int month, int day, ViewMode view) {
+    if (month < 1) month = 1;
+    if (month > 12) month = 12;
+    if (day < 1) day = 1;
+    // 用 time_t 规范化（自动处理 2 月天数、跨月）
+    struct tm t = {};
+    t.tm_year = year - 1900;
+    t.tm_mon = month - 1;
+    t.tm_mday = day;
+    t.tm_hour = 12;  // 避开 DST 边界
+    time_t ts = mktime(&t);
+    localtime_r(&ts, &t);
+    year_ = t.tm_year + 1900;
+    month_ = t.tm_mon + 1;
+    day_ = t.tm_mday;
+    cursor_day_ = day_;
+    selected_index_ = 0;
+    detail_index_ = 0;
+    mode_ = view;
+    cached_version_ = 0;
+    needs_full_refresh_ = true;
+    ReloadIfChanged();
+}
+
+void ScheduleRenderer::SetViewMode(ViewMode mode) {
+    mode_ = mode;
+    needs_full_refresh_ = true;
+}
+
 // ============================================================
 // 导航
 // ============================================================

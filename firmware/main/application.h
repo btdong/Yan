@@ -48,6 +48,9 @@ public:
     void OnBootDoubleClick();
     void OnBootLongPress();
 
+    /** 供 BLE 远程控制调用：安全进入深睡（停广播 + 停服务 + BOOT 唤醒） */
+    void RequestManualSleep();
+
 private:
     Application();
     ~Application();

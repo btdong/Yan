@@ -5,6 +5,7 @@
 
 #include "ble_gatt_service.h"
 #include "ble_image_receiver.h"
+#include "ble_control.h"
 #include "bluetooth_manager.h"
 #include <esp_log.h>
 #include <esp_gatts_api.h>
@@ -23,6 +24,9 @@ static uint16_t service_handle = 0;
 static uint16_t char_image_data_handle = 0;
 static uint16_t char_image_control_handle = 0;
 static uint16_t char_device_info_handle = 0;
+static uint16_t char_control_status_handle = 0;
+static uint16_t cccd_control_status_handle = 0;
+static bool notify_enabled = false;
 static esp_gatt_if_t gatts_if = 0;
 static bool service_ready = false;
 static uint16_t conn_id = 0;
@@ -58,7 +62,8 @@ void GattsEventHandler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if_param,
                     },
                     .is_primary = true,
                 };
-                esp_ble_gatts_create_service(gatts_if_param, &service_id, 7);  // 7 handles
+                // 1 service + 4 chars × 2 + 1 CCCD descriptor = 10 handles
+                esp_ble_gatts_create_service(gatts_if_param, &service_id, 10);
             }
             break;
 
@@ -114,10 +119,41 @@ void GattsEventHandler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if_param,
                                        nullptr, nullptr);
             } else if (param->add_char.char_uuid.uuid.uuid16 == ble_gatt_service::kCharUuidDeviceInfo) {
                 char_device_info_handle = param->add_char.attr_handle;
-                
-                // Start service
-                esp_ble_gatts_start_service(service_handle);
+
+                // Add Control Status characteristic (Read + Notify) with CCCD
+                esp_bt_uuid_t status_uuid = {
+                    .len = ESP_UUID_LEN_16,
+                    .uuid = { .uuid16 = ble_gatt_service::kCharUuidControlStatus }
+                };
+                esp_ble_gatts_add_char(service_handle, &status_uuid,
+                                       ESP_GATT_PERM_READ,
+                                       ESP_GATT_CHAR_PROP_BIT_READ | ESP_GATT_CHAR_PROP_BIT_NOTIFY,
+                                       nullptr, nullptr);
+            } else if (param->add_char.char_uuid.uuid.uuid16 == ble_gatt_service::kCharUuidControlStatus) {
+                char_control_status_handle = param->add_char.attr_handle;
+
+                // Add CCCD descriptor for notify subscription
+                esp_bt_uuid_t cccd_uuid = {
+                    .len = ESP_UUID_LEN_16,
+                    .uuid = { .uuid16 = ESP_GATT_UUID_CHAR_CLIENT_CONFIG }
+                };
+                esp_ble_gatts_add_char_descr(service_handle, &cccd_uuid,
+                                             ESP_GATT_PERM_READ | ESP_GATT_PERM_WRITE,
+                                             nullptr, nullptr);
             }
+            break;
+        }
+
+        case ESP_GATTS_ADD_CHAR_DESCR_EVT: {
+            ESP_LOGI(kTag, "ADD_DESCR_EVT, attr_handle=%d, status=%d",
+                     param->add_char_descr.attr_handle, param->add_char_descr.status);
+            if (param->add_char_descr.status == ESP_GATT_OK) {
+                cccd_control_status_handle = param->add_char_descr.attr_handle;
+            } else {
+                ESP_LOGW(kTag, "CCCD descriptor add failed; status notify unavailable");
+                notify_enabled = false;
+            }
+            esp_ble_gatts_start_service(service_handle);
             break;
         }
 
@@ -141,6 +177,7 @@ void GattsEventHandler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if_param,
             ESP_LOGI(kTag, "DISCONNECT_EVT, conn_id=%d", param->disconnect.conn_id);
             conn_id = 0;
             local_mtu = 23;
+            notify_enabled = false;
             ble_image_receiver::Reset();  // Cancel any pending transfer
             bluetooth_manager::RestartAdvertising();
             break;
@@ -158,14 +195,29 @@ void GattsEventHandler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if_param,
                 ESP_LOGD(kTag, "ImageData write, len=%d", param->write.len);
                 ble_image_receiver::ReceiveChunk(param->write.value, param->write.len);
             } else if (param->write.handle == char_image_control_handle) {
-                // Control command received
-                ESP_LOGI(kTag, "ImageControl write, len=%d, cmd=%d", 
-                         param->write.len, param->write.value[0]);
-                HandleControlCommand(param->write.value, param->write.len);
+                // Control command received. JSON commands starting with '{' route to
+                // remote control; binary ones remain the legacy image-transfer protocol.
+                if (param->write.len == 0) {
+                    ESP_LOGW(kTag, "Empty control write ignored");
+                } else if (param->write.value[0] == '{') {
+                    // 先交给图片控制的 JSON 分支识别 begin/cancel/complete；
+                    // 若不是这些命令，再交给 ble_control（远程 UI 控制）。
+                    HandleJsonControlCommand(param->write.value, param->write.len);
+                } else {
+                    HandleControlCommand(param->write.value, param->write.len);
+                }
+            } else if (param->write.handle == cccd_control_status_handle) {
+                // CCCD subscribe/unsubscribe for status notifications
+                uint16_t cccd_value = 0;
+                if (param->write.len >= 2) {
+                    cccd_value = param->write.value[0] | (param->write.value[1] << 8);
+                }
+                notify_enabled = (cccd_value & 0x0001) != 0;
+                ESP_LOGI(kTag, "Status notify %s", notify_enabled ? "enabled" : "disabled");
             }
             // Send response if needed
             if (param->write.need_rsp) {
-                esp_ble_gatts_send_response(gatts_if, conn_id, param->write.trans_id, 
+                esp_ble_gatts_send_response(gatts_if, conn_id, param->write.trans_id,
                                            ESP_GATT_OK, nullptr);
             }
             break;
@@ -190,6 +242,13 @@ void GattsEventHandler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if_param,
                 esp_gatt_rsp_t rsp = {};
                 rsp.attr_value.len = sizeof(device_info);
                 memcpy(rsp.attr_value.value, &device_info, sizeof(device_info));
+                esp_ble_gatts_send_response(gatts_if, conn_id, param->read.trans_id,
+                                           ESP_GATT_OK, &rsp);
+            } else if (param->read.handle == char_control_status_handle) {
+                // Return 32-byte control status snapshot
+                esp_gatt_rsp_t rsp = {};
+                uint16_t n = ble_control::FillStatus(rsp.attr_value.value, sizeof(rsp.attr_value.value));
+                rsp.attr_value.len = n;
                 esp_ble_gatts_send_response(gatts_if, conn_id, param->read.trans_id,
                                            ESP_GATT_OK, &rsp);
             }
@@ -283,7 +342,12 @@ void HandleJsonControlCommand(const uint8_t* data, uint16_t len) {
         }
         ble_image_receiver::Reset();
     } else {
-        ESP_LOGW(kTag, "Unknown JSON control cmd: %s", cmd);
+        // 非图片命令 → 远程 UI 控制（page / key / goto / refresh / sleep / status）
+        // 注意：cmd 指向 root 内部，必须先取状态再 delete
+        ble_control::Status st = ble_control::Enqueue(data, len);
+        ESP_LOGI(kTag, "Remote control cmd '%s' -> status %d", cmd, (int)st);
+        cJSON_Delete(root);
+        return;
     }
     cJSON_Delete(root);
 }
@@ -320,6 +384,19 @@ device_info.display_width_high = 400 >> 8;
     device_info.display_height_high = 300 >> 8;
     device_info.display_height_low = 300 & 0xFF;
     
+    // 注册状态回传：ble_control 在 UI 线程执行命令后调用，这里通过 0xF004 notify 送出
+    ble_control::SetNotifyCallback([](const uint8_t* data, uint16_t len) {
+        if (!service_ready || conn_id == 0 || !notify_enabled) return;
+        // 32 字节快照需要 MTU >= 35 才能单包送达；未协商 MTU 时默认仅 20 字节可用。
+        // 上位机必须 requestMtu(247)（见 tools/ble_control.py）。这里检查返回值便于排查。
+        esp_err_t err = esp_ble_gatts_send_indicate(gatts_if, conn_id, char_control_status_handle,
+                                                    len, const_cast<uint8_t*>(data), false);
+        if (err != ESP_OK) {
+            ESP_LOGW(kTag, "Status notify failed: %s (mtu=%d, need>=35)",
+                     esp_err_to_name(err), local_mtu);
+        }
+    });
+
     ESP_LOGI(kTag, "GATT service init complete, waiting for registration event");
     return true;
 }

@@ -40,6 +40,21 @@ public:
     /** 状态栏中央文字，例如 "11月29日 3项" */
     std::string GetStatusBarText() const;
 
+    // ---- 远程控制接口（由 UI 线程的 ble_control::Drain 调用）----
+
+    /** 跳到指定日期并重载；view 取值同 ViewMode */
+    void GoToDate(int year, int month, int day, ViewMode view = kDay);
+
+    /** 只切换视图模式（day/month/detail） */
+    void SetViewMode(ViewMode mode);
+
+    /** 当前状态查询 */
+    ViewMode GetViewMode() const { return mode_; }
+    int GetYear() const { return year_; }
+    int GetMonth() const { return month_; }
+    int GetDay() const { return day_; }
+    int GetVisibleEventCount() const { return (int)events_.size(); }
+
 private:
     void RenderDay(uint8_t* fb, int width, int height);
     void RenderMonth(uint8_t* fb, int width, int height);

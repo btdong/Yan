@@ -5,8 +5,9 @@
  * Service UUID: 0xF000 (custom)
  * Characteristics:
  *   - 0xF001: Image Data (Write) - receive image chunks
- *   - 0xF002: Image Control (Write/Read) - start/stop/status
+ *   - 0xF002: Image Control (Write/Read) - start/stop/status + remote control commands
  *   - 0xF003: Device Info (Read) - battery, storage, firmware version
+ *   - 0xF004: Control Status (Read/Notify) - 32-byte StatusSnapshot from ble_control
  */
 
 #ifndef BLE_GATT_SERVICE_H
@@ -23,6 +24,7 @@ constexpr uint16_t kServiceUuid = 0xF000;
 constexpr uint16_t kCharUuidImageData = 0xF001;    // Write: receive image data chunks
 constexpr uint16_t kCharUuidImageControl = 0xF002;  // Write/Read: control commands
 constexpr uint16_t kCharUuidDeviceInfo = 0xF003;    // Read: device status
+constexpr uint16_t kCharUuidControlStatus = 0xF004; // Read/Notify: remote control status snapshot
 
 // Image control commands (written to 0xF002)
 enum ImageControlCmd : uint8_t {

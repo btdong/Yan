@@ -20,9 +20,11 @@ constexpr char kTag[] = "BTManager";
 static bool ble_enabled_ = false;
 static bool ble_initialized_ = false;
 static bool advertising_ = false;
+// 广播间隔 1000ms（0x640 × 0.625ms）。原厂 20~40ms 太激进，长期广播显著耗电；
+// 远程控制是低频按需操作，1s 间隔既可发现又不明显影响续航。
 static esp_ble_adv_params_t adv_params_ = {
-    .adv_int_min = 0x20,
-    .adv_int_max = 0x40,
+    .adv_int_min = 0x640,
+    .adv_int_max = 0xC80,
     .adv_type = ADV_TYPE_IND,
     .own_addr_type = BLE_ADDR_TYPE_PUBLIC,
     .peer_addr = {0},

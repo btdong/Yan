@@ -61,6 +61,7 @@ set(SOURCES
     "common/bluetooth_manager.cc"
     "common/ble_gatt_service.cc"
     "common/ble_image_receiver.cc"
+    "common/ble_control.cc"
     "common/holiday_fetcher.cc"
     "ui/widgets/status_bar.cc"
     "ui/renderers/rawdraw/ebook_renderer.cc"
