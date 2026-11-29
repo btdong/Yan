@@ -8,6 +8,7 @@
 #include "common/ble_control.h"
 #include "common/bluetooth_manager.h"
 #include "common/ble_gatt_service.h"
+#include "common/ota_manager.h"
 #include "display.h"
 #include "settings.h"
 #include "ui/rawdraw_ui_manager.h"
@@ -167,6 +168,16 @@ void Application::Initialize() {
     }
 
     auto* lcd = static_cast<CustomLcdDisplay*>(display);
+
+    // OTA 回滚观察：在任何 UI 刷新发生前挂好渲染脉冲和状态检查，确保开机
+    // 首刷也计入观察窗口。确认固件需同时满足主循环心跳 + 屏幕刷新脉冲，
+    // 白屏（渲染管线死）的固件不会拿到脉冲，重启后被 bootloader 回滚。
+    ota_manager::Init();
+    if (ota_manager::WasRollbackDetected()) {
+        ESP_LOGE(kTag, "Last OTA firmware was rolled back — check the new image");
+    }
+    lcd->SetOnRefreshIdle([]() { ota_manager::PulseRender(); });
+
     rawdraw_ui_manager_ = std::make_unique<ui::RawDrawUiManager>();
     rawdraw_ui_manager_->Init(lcd, [lcd](const rawdraw::Rect&, bool urgent) {
         if (urgent) {
@@ -296,6 +307,7 @@ void Application::Initialize() {
     }
 
     ESP_LOGI(kTag, "Rawdraw gallery UI initialized");
+
     if (esp_reset_reason() == ESP_RST_DEEPSLEEP) {
         ESP_LOGI(kTag, "Wake from deep sleep: flash activity LED and refresh UI");
         board.FlashActivityLed();
@@ -533,6 +545,8 @@ void Application::EnterScheduledSleep() {
         return;
     }
 
+    // 睡前确认 OTA 固件：能走到这里说明主循环稳定，避免深睡唤醒后被误回滚
+    ota_manager::ConfirmBootNow();
     ESP_LOGI(kTag, "Entering deep sleep after sync interval; BOOT wakes device");
     wifi_connected_.store(false, std::memory_order_release);
     esp_wifi_disconnect();
@@ -543,6 +557,7 @@ void Application::EnterScheduledSleep() {
 
 void Application::EnterManualSleep() {
     ESP_LOGI(kTag, "Entering manual deep sleep; stopping local services and WiFi");
+    ota_manager::ConfirmBootNow();
     if (sleep_timer_ != nullptr) {
         esp_timer_stop(sleep_timer_);
     }
@@ -562,6 +577,9 @@ void Application::Run() {
     while (true) {
         // 消费 BLE 远程控制命令（必须在 UI 线程执行页面切换）
         ble_control::Drain();
+        // OTA 回滚观察：主循环每转一圈就喂一次心跳。固件卡死则心跳停止，
+        // PENDING_VERIFY 不会被确认，重启后 bootloader 自动回滚。
+        ota_manager::FeedHeartbeat();
         if (rawdraw_ui_manager_) {
             rawdraw_ui_manager_->PumpClockRefresh();
         }

@@ -7,6 +7,7 @@
 #include "boards/zectrix-s3-epaper-4.2/config.h"
 #include "common/photo_storage.h"
 #include "common/schedule_storage.h"
+#include "common/ota_manager.h"
 #include "settings.h"
 #include "wifi_manager.h"
 
@@ -315,6 +316,8 @@ void ApTransferServer::Stop() {
     if (server_) {
         httpd_stop(server_);
         server_ = nullptr;
+        // httpd 关闭会中断 OTA 分块传输，清理会话避免残留 handle/状态
+        ota_manager::Abort();
     }
 
     if (old_mode == TransferMode::kAp) {
@@ -439,7 +442,7 @@ bool ApTransferServer::StartAccessPoint() {
 
 bool ApTransferServer::StartHttpServer() {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-    config.max_uri_handlers = 16;
+    config.max_uri_handlers = 24;  // 原生 12 + 日程 4 + OTA 5 + 余量
     config.max_open_sockets = 4;
     config.recv_wait_timeout = 30;  // Large images take time
     config.send_wait_timeout = 10;
@@ -543,6 +546,8 @@ bool ApTransferServer::StartHttpServer() {
 
     // 日程 CRUD API 与传图服务共用同一个 httpd 实例
     schedule::RegisterHttpApi(server_);
+    // OTA 固件更新 API：写备用槽 + SHA256 校验，不碰 assets/nvs 分区
+    ota_manager::RegisterHttpApi(server_);
 
     ESP_LOGI(kTag, "HTTP server started at http://%s/", ap_ip_.c_str());
     return true;

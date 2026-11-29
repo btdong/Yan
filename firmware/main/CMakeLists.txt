@@ -55,6 +55,7 @@ set(SOURCES
     "common/weather_api.cc"
     "common/photo_storage.cc"
     "common/schedule_storage.cc"
+    "common/ota_manager.cc"
     "common/photo_downloader.cc"
     "common/storage_manager.cc"
     "common/nvs_state.cc"
