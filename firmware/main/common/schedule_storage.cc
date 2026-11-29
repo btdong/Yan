@@ -180,7 +180,11 @@ bool Save(const std::vector<Event>& events) {
 
 bool Upsert(const Event& event) {
     std::vector<Event> events;
-    Load(events);
+    // 读取失败时绝不能继续写：否则一次 SPIFFS 抖动就会把日程清空
+    if (!Load(events)) {
+        ESP_LOGE(kTag, "Upsert aborted: cannot read existing events");
+        return false;
+    }
     bool found = false;
     for (auto& ev : events) {
         if (ev.id == event.id) { ev = event; found = true; break; }
@@ -193,7 +197,10 @@ bool Upsert(const Event& event) {
 
 bool Remove(const std::string& id) {
     std::vector<Event> events;
-    Load(events);
+    if (!Load(events)) {
+        ESP_LOGE(kTag, "Remove aborted: cannot read existing events");
+        return false;
+    }
     auto it = std::remove_if(events.begin(), events.end(),
                              [&id](const Event& ev) { return ev.id == id; });
     if (it == events.end()) return true;  // 幂等
