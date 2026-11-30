@@ -1,6 +1,6 @@
-# NOTE4C 日程固件 — 可运行性评估与 Coding 计划
+# 砚（Yan） — 可运行性评估与 Coding 计划
 
-> 评估时间：2026-11-29　分支：`schedule-calendar`　底座：`LazyYoun/youn-ink-fourcolor-firmware : 2bp`
+> 评估时间：2026-11-29　分支：`main`　底座：`LazyYoun/youn-ink-fourcolor-firmware : 2bp`
 > 本机状态：**无 ESP-IDF、无实物屏幕**。所有结论基于静态证据，不是编译或上机结果。
 
 ---

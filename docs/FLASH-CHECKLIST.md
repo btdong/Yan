@@ -1,4 +1,4 @@
-# NOTE4C 首次上机清单
+# 砚（Yan）首次上机清单
 
 > 设备到手后按顺序做，**不要跳步**。第 1 步是唯一的救命绳。
 
@@ -47,7 +47,7 @@ idf.py set-target esp32s3     # 生成 sdkconfig
 ## 3. 编译我们的固件
 
 ```bash
-cd E:/.../eink-calendar/ref-firmware/firmware
+cd E:/.../yan/ref-firmware/firmware
 idf.py set-target esp32s3
 idf.py build
 ```

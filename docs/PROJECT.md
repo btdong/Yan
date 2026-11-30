@@ -1,13 +1,25 @@
 > **说明**：本仓库是个人二次开发，基于 [LazyYoun/youn-ink-fourcolor-firmware](https://github.com/LazyYoun/youn-ink-fourcolor-firmware)（MIT 许可），
 > 与 Zectrix（极趣实验室）官方无所属关系，不是官方固件。刷机有变砖风险，请先备份原始 Flash。
 
-# NOTE4C 日程固件
+# 砚（Yan） — 四色墨水屏桌面终端
 
-基于 `LazyYoun/youn-ink-fourcolor-firmware`（2bp 分支）二次开发，在四色墨水屏上**本地运行日程程序**——设备自己存数据、自己查询排序、自己排版渲染，不是接收一张图片显示。
+**砚**是一台放在桌面上的低功耗信息终端。它不是一个"显示日程的相框"，而是一套能在设备本地运行应用、可被远程指挥、刷坏了还能自己退回去的固件平台——日程只是它上面跑的第一个应用。
+
+基于 `LazyYoun/youn-ink-fourcolor-firmware`（2bp 分支）二次开发，上游的显示驱动、Wi-Fi、配网、相册原样保留，我们插进去一层。
 
 适用硬件：Zectrix NOTE4C，ESP32-S3 N16R8 + 4.2 英寸 400×300 黑白红黄四色屏（SSD2683）。
 
-## 它做了什么
+## 平台能力（与"某个应用"无关的部分）
+
+| 层 | 说明 |
+|---|---|
+| **远程控制** | BLE 双向通道：切页面、翻日期、刷屏、休眠、读状态。命令走队列，蓝牙线程不碰 framebuffer |
+| **固件更新** | Wi-Fi OTA 写备用槽，SHA256 校验，`/api/ota/*` 五个路由；`tools/ota_push.py` 一条命令推送 |
+| **回滚保护** | OTA 后进入 `PENDING_VERIFY`，需"主循环心跳 + EPD 真实刷新脉冲"双信号才确认；白屏固件永远拿不到脉冲 → 重启自动退回旧槽 |
+| **数据接口** | 局域网 HTTP 与原有传图服务共用一个 httpd，新增路由可直接挂 |
+| **电源** | 关掉四个电源脚的上拉漏电（每脚约 70µA，深睡基线才 7µA） |
+
+## 第一个应用：日程
 
 | 能力 | 说明 |
 |---|---|
@@ -16,7 +28,7 @@
 | 四色语义 | 开庭=红，截止/提醒=黄，会议/普通=黑；选中项反白 |
 | 本地查询 | 按日期筛选、未完成优先、全天事件排前、按时间升序 |
 | 交互 | 上/下单击导航，BOOT 单击确认，BOOT 长按切视图；长按 BOOT 标记完成 |
-| 局域网 API | `GET/POST/DELETE /api/events`，与原有传图服务共用 httpd |
+| 局域网 API | `GET/POST/DELETE /api/events` |
 | 数据同步 | `tools/push_schedule.py` 支持 JSON、ICS 导入，标题关键词自动判色 |
 
 ## 操作
@@ -98,7 +110,7 @@ python tools/push_schedule.py --host 192.168.1.50 clear
 - `firmware/main/common/ble_gatt_service.cc` — 0xF004 状态通知特性、远程控制命令路由
 - `firmware/main/common/bluetooth_manager.cc` — 广播间隔 20~40ms → 1~2s 省电
 
-分支：`schedule-calendar`，基于 2bp 浅克隆，可 `git diff 2bp` 查看全部改动。
+分支：`main`，基于 2bp 浅克隆，可 `git diff 2bp` 查看全部改动。
 
 ## 已知限制（务必先看）
 

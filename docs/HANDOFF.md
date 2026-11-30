@@ -1,4 +1,4 @@
-# 交接文档 — NOTE4C 日程固件
+# 交接文档 — 砚（Yan）
 
 > 写给接手的 agent 或开发者。**本文件第一原则：明确区分"已验证"和"只是核对过"，不要把静态核对当成能跑。**
 > 最后更新：2026-11-29
@@ -46,14 +46,14 @@
 ## 二、代码位置与仓库状态
 
 ```
-C:/Users/Sherdon/WorkBuddy/2026-11-29-07-26-27/eink-calendar/
+C:/Users/Sherdon/WorkBuddy/2026-11-29-07-26-27/yan/
 ├── ref-firmware/          # git 仓库，ESP-IDF 工程在 ref-firmware/firmware/
 ├── tools/                 # 电脑端工具（纯 Python 标准库 + bleak）
 ├── PLAN.md                # 可运行性评估与分阶段编码计划
 └── HANDOFF.md             # 本文件
 ```
 
-**分支**：`schedule-calendar`（基于上游 `2bp`）
+**分支**：`main`（基于上游 `2bp`）
 
 **提交历史**（从旧到新）：
 
@@ -74,25 +74,25 @@ C:/Users/Sherdon/WorkBuddy/2026-11-29-07-26-27/eink-calendar/
 推送命令（必须带密钥，且走 443 端口）：
 ```bash
 export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/id_ed25519_github -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
-git push github schedule-calendar
+git push github main
 ```
 
 **远端三个分支（别找错地方）**
 
 | 分支 | 内容 | 什么时候看 |
 |---|---|---|
-| `master` | = `schedule-calendar` 最新提交 | **GitHub 首页默认打开这个**，看这里 |
-| `schedule-calendar` | 我们的开发分支，主推目标 | 开发时 |
+| `master` | = `main` 最新提交 | **GitHub 首页默认打开这个**，看这里 |
+| `main` | 我们的开发分支，主推目标 | 开发时 |
 | `2bp` | 纯上游基线，`docs/` 里**没有** PLAN/HANDOFF | 只用来 diff 上游 |
 
 > 踩过一次：在 GitHub 上翻 `2bp` 分支的 `docs/`，只看到上游的 `LAN_PHOTO_PUSH_API.md`，误以为文档没推上去。实际是分支选错。
-> `master` 是用 `git push github schedule-calendar:master` 建的影子分支，仅为了让仓库首页能直接展示内容（原来默认分支 `master` 不存在，首页是空的）。
+> `master` 是用 `git push github main:master` 建的影子分支，仅为了让仓库首页能直接展示内容（原来默认分支 `master` 不存在，首页是空的）。
 
 **两个必须知道的坑：**
 1. **本地 git 有全局改写 `github.com → ghfast.top/github.com`**（为下载子模块配的）。ghfast 只代理下载，**push 必然失败**。所以推代码必须走 SSH（`ssh://` 不受 https 改写影响），不能走 https。
 2. **浅克隆不能推**。`git clone --depth 1` 的仓库推上去会报 `remote unpack failed: index-pack failed`（缺祖先对象）。推送前必须先 `git fetch --unshallow origin`。
 
-**文档两份会漂移（已知问题）**：`eink-calendar/*.md` 是工作副本（含真实地名/称谓），`ref-firmware/docs/*.md` 是推送版（已脱敏）。改完工作副本后必须重新 `cp` + `sed` 同步一次再推，否则远端是旧版——已经发生过一次（`HANDOFF.md` 落后 1.1KB）。
+**文档两份会漂移（已知问题）**：`yan/*.md` 是工作副本（含真实地名/称谓），`ref-firmware/docs/*.md` 是推送版（已脱敏）。改完工作副本后必须重新 `cp` + `sed` 同步一次再推，否则远端是旧版——已经发生过一次（`HANDOFF.md` 落后 1.1KB）。
 
 **⚠️ 底座来源不一致（必须处理）**：
 - 我们 clone 的是 `LazyYoun/youn-ink-fourcolor-firmware` 的 `2bp` 分支
@@ -114,7 +114,7 @@ git push github schedule-calendar
 
 **编译**：
 ```bash
-cd eink-calendar/ref-firmware/firmware
+cd yan/ref-firmware/firmware
 idf.py set-target esp32s3
 idf.py build
 ```
