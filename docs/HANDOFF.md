@@ -261,6 +261,8 @@ BLE 命令通道（`ble_control`）和 HTTP API 都是裸的：任何人在蓝�
 
 **设备仍保留本地缓存与渲染能力**，断网时照旧能翻页——服务器只负责"什么时候值得画"。
 
+> **完整设计见 `SERVER-DESIGN.md`**（v0.1 草案）。要点：三台设备共用一套服务端，靠**能力模型 + 适配层**隔离差异；`delivery: events|image` 决定设备自己渲染还是收位图；签到间隔由服务端下发，随时可调不必重刷固件。
+
 ---
 
 ## 二、代码位置与仓库状态
@@ -270,6 +272,8 @@ C:/yan/
 ├── ref-firmware/          # git 仓库，ESP-IDF 工程在 ref-firmware/firmware/
 ├── tools/                 # 电脑端工具（纯 Python 标准库 + bleak）
 ├── PLAN.md                # 可运行性评估与分阶段编码计划
+├── SPACE-AUDIT.md         # 固件空间审计（哪些占用可以回收）
+├── SERVER-DESIGN.md       # 服务端设计（三台设备共用）
 └── HANDOFF.md             # 本文件
 ```
 
