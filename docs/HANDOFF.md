@@ -46,7 +46,7 @@
 ## 二、代码位置与仓库状态
 
 ```
-C:/Users/Sherdon/WorkBuddy/2026-11-29-07-26-27/yan/
+C:/yan/
 ├── ref-firmware/          # git 仓库，ESP-IDF 工程在 ref-firmware/firmware/
 ├── tools/                 # 电脑端工具（纯 Python 标准库 + bleak）
 ├── PLAN.md                # 可运行性评估与分阶段编码计划
@@ -120,14 +120,32 @@ git push github main
 | 依赖声明 | `dependencies.lock` 只写 `>=5.0`/`>=5.3`，**没有一处 pin 6.0** |
 | 电脑端 | Python 3.8+；BLE 工具需 `pip install bleak` |
 
-**编译**：
-```bash
-cd yan/ref-firmware/firmware
-idf.py set-target esp32s3
-idf.py build
+**编译（已在 2026-12-01 实测通过）**：
+```powershell
+# 必须在 PowerShell 里跑：idf_tools.py 明确拒绝 MSys/Mingw（Git Bash）
+cd C:\Users\Sherdon\esp\esp-idf
+. .\export.ps1
+$env:IDF_SKIP_CHECK_SUBMODULES="1"     # openthread 等用不到的子模块缺失时跳过检查
+cd C:\yan\ref-firmware\firmware        # 路径必须短，见 §五 坑①
+idf.py -DIDF_TARGET=esp32s3 build      # 非交互；set-target 会要交互确认，非交互环境会失败
 ```
 
-**⚠️ 首次编译前建议先改一处**：`sdkconfig.defaults.esp32s3:37-38` 只有 `CONFIG_BT_ENABLED=y` + `CONFIG_BTDM_CTRL_MODE_BLE_ONLY=y`，**没有显式 `CONFIG_BT_BLUEDROID_ENABLED`**。代码用的是 Bluedroid API（`esp_ble_gatts_*`），若 IDF 6.0 默认落到 NimBLE，整套 BLE 代码编译不过。补上这行零成本。
+**本机已装环境**（可直接复用）：
+
+| 组件 | 位置 |
+|---|---|
+| ESP-IDF v6.0 源码 | `C:/Users/Sherdon/esp/esp-idf` |
+| 工具链 | `~/.espressif/tools/xtensa-esp-elf/esp-15.2.0_20251204` |
+| Python 环境 | `~/.espressif/python_env/idf6.0_py3.10_env` |
+| 子模块 | 21 个中缺 `openthread`（Thread 协议，用不到），已用 `IDF_SKIP_CHECK_SUBMODULES=1` 绕过 |
+| 蓝牙控制器库 | `components/bt/controller/lib_esp32c3_family/` 需手工放置（S3 与 C3 共用这套 BT 控制器） |
+
+> 该目录由 `esp32c3-bt-lib` 仓库提供。`git submodule update` 在代理环境下拿不到固定 SHA，可行做法是下载对应提交的 tarball 直接解压到位（1.9MB，9 秒）：
+> `https://ghfast.top/https://github.com/espressif/esp32c3-bt-lib/archive/<sha>.tar.gz`
+> 缺这个库时链接报 `libbtdm_app.a missing`。
+
+**三个已知的配置点**（都已在 `sdkconfig.defaults.esp32s3` 里写好并注释）：
+`CONFIG_BT_BLUEDROID_ENABLED=y`（代码用 Bluedroid API）、`CONFIG_BT_BLE_42_FEATURES_SUPPORTED=y` + `CONFIG_BT_BLE_50_FEATURES_SUPPORTED=n`（二者互斥）。
 
 ---
 
@@ -153,19 +171,67 @@ idf.py build
 ## 五、⚠️ 验证状态：哪些是真的，哪些只是核对
 
 ### 已验证（可复现）
+
+- ✅ **已编译通过**（2026-12-01，ESP-IDF v6.0 + xtensa-esp-elf 15.2.0，见下表）
 - `tools/` 三个 Python 工具的语法与结构布局（`push_schedule.py` 的 ICS 解析有真实断言测试，跑通过）
 - 32 字节状态快照的 struct 布局对齐（`<2sBBBBHBBBBBBIBBB11s` = 32 字节）
 - 括号平衡、符号存在性、API 签名形似
 
+**编译结果**
+
+| 项 | 值 |
+|---|---|
+| `xiaozhi.bin` | 3,252,512 B（3.10 MB），`0x31a120` |
+| OTA 槽容量 | 4,128,768 B（3.94 MB），`0x3f0000` |
+| **占用** | **78.8%**，剩余 0.84 MB |
+| Bootloader | 16,640 B（自身分区剩余 49%） |
+| 四个新模块 | 全部链接进 ELF（`schedule_renderer` / `schedule_storage` / `ble_control` / `ota_manager` 均在 `.map` 中） |
+
+> 剩余 0.84 MB 是这块屏的**功能预算上限**。再加中文字库、图形库、更多协议都会啃这块，超了就编不过（app 分区固定 3.94 MB）。
+
+### 编译踩的三个坑（换机器必踩，务必先看）
+
+**① 工程路径必须短，否则链接阶段直接崩**
+
+```
+ninja: fatal: CreateProcess: The parameter is incorrect. (is the command line too long?)
+```
+
+Windows `CreateProcess` 命令行上限 32767 字符，而每个 `-I` 头文件路径都要重复一遍工程绝对路径。工程放在
+`C:/Users/Sherdon/WorkBuddy/2026-11-29-07-26-27/eink-calendar/...`（94 字符前缀）**编不过**；
+搬到 `C:/yan/ref-firmware/firmware`（29 字符）后通过。**这是换机器第一件要确认的事。**
+
+**② BLE 4.2 与 5.0 在 IDF 6.0 里互斥，且默认值变了**
+
+`components/bt/host/bluedroid/Kconfig.in:1565` 原话：**"BLE 4.2 and BLE 5.0 cannot be used simultaneously"**；
+默认值从 IDF 5.x 的"所有目标都 y"改成 **"只有 ESP32 是 y，其它目标默认 n"**。
+后果：`esp_ble_gap_start_advertising` / `config_adv_data_raw` / `stop_advertising` 全部被编译掉，链接报 undefined reference。
+
+已在 `sdkconfig.defaults.esp32s3` 写入并注释：
+```
+CONFIG_BT_BLE_42_FEATURES_SUPPORTED=y
+CONFIG_BT_BLE_50_FEATURES_SUPPORTED=n
+```
+**代价**：放弃 5.0 的 2M PHY / 扩展广播。当前 BLE 只跑控制命令（几十字节），1M PHY 完全够。
+将来若要 2M PHY，必须把 `bluetooth_manager.cc` 整体改用 `esp_ble_gap_ext_adv_*`，两者不能共存。
+
+**③ mbedTLS 4.x 把 sha256 挪走了**
+
+IDF 6.0 带 mbedTLS 4.x，`<mbedtls/sha256.h>` 变成**私有头**（`tf-psa-crypto/drivers/builtin/include/mbedtls/private/sha256.h`）。
+`ota_manager.cc` 已改用 PSA Crypto：`psa_hash_setup/update/finish` + `PSA_ALG_SHA_256`（mbedTLS 3/4 都支持）。
+
+另外 `-Werror` 下两个必踩点：`esp_partition_t::label` 是固定 `char[]`，判 NULL 会触发 `-Werror=address`；
+`snprintf` 缓冲区小于 int 最大位数会触发 `-Wformat-truncation`。
+
 ### 未验证（**最重要的一段**）
-- ❌ **从未编译**——本机没有 ESP-IDF、没有交叉编译器
-- ❌ **从未上机**——实物屏还没到手
+
+- ❌ **从未上机**——实物屏还没到手（这是现在唯一的大缺口）
 - ❌ BLE 广播能否被发现、GATT notify 实际投递
 - ❌ OTA 写槽、重启、坏镜像回滚是否真能工作
 - ❌ 四色屏三视图渲染效果、长按事件、12s 节流下的手感
 - ❌ NFC 场检测唤醒、RTC 闹钟唤醒
 
-**接手后第一件事不是写功能，是编译。** 见 `PLAN.md` 阶段 0。
+**编译已过，下一步就是上机。** 按 `FLASH-CHECKLIST.md` 走，第一步是备份 16MB Flash。
 
 ---
 

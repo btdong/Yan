@@ -47,7 +47,7 @@ idf.py set-target esp32s3     # 生成 sdkconfig
 ## 3. 编译我们的固件
 
 ```bash
-cd E:/.../yan/ref-firmware/firmware
+cd C:/yan/ref-firmware/firmware
 idf.py set-target esp32s3
 idf.py build
 ```

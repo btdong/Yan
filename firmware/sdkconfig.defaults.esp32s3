@@ -36,3 +36,16 @@ CONFIG_LV_USE_SNAPSHOT=y
 # Bluetooth BLE
 CONFIG_BT_ENABLED=y
 CONFIG_BTDM_CTRL_MODE_BLE_ONLY=y
+# Bluedroid, not NimBLE — this firmware calls the esp_ble_gatts_* / esp_ble_gap_*
+# (Bluedroid) API throughout.
+CONFIG_BT_BLUEDROID_ENABLED=y
+# ESP-IDF 6.0 flipped the default of BLE 4.2 features to 'n' for non-ESP32
+# targets, which compiles out the legacy advertising API
+# (esp_ble_gap_start_advertising / config_adv_data_raw / stop_advertising) that
+# bluetooth_manager.cc relies on. 4.2 and 5.0 are mutually exclusive, so this
+# also disables the 5.0 extended-advertising feature set. Portable BLE control
+# commands are tiny; 1M PHY legacy advertising is entirely sufficient here.
+# If 2M PHY / extended advertising is ever needed, bluetooth_manager.cc must be
+# ported to esp_ble_gap_ext_adv_* and these two lines swapped.
+CONFIG_BT_BLE_42_FEATURES_SUPPORTED=y
+CONFIG_BT_BLE_50_FEATURES_SUPPORTED=n
