@@ -422,6 +422,33 @@ Wiki 只列了 10 个四色项目，GitHub 实际搜到 **21 个**。按"是否�
 
 **没人做我们这套组合**：设备端本地日程 + BLE 双向命令通道 + 双信号回滚确认。这是可以继续守住的差异点。
 
+### `fiedoruk/emini-home` 的三条硬货（35★，MIT，0.6 为最终版）
+
+定位是"一天的海报"：天气 / 天空（日出日落月相，**设备端自己算，不联网**）/ 空气（欧洲 AQI、PM2.5、UV、花粉）/ 一条新闻 / 一张便签。五种屏 × 三种构图。**没有任何日历或日程模块。**
+
+它的价值不在功能，在**实测数据和一个被注释写明的坑**：
+
+**① 整屏刷新实测 25 秒**（README「Status」段亲口写的，USB 供电下测得）。
+我们此前一直按 10~12 秒估算，**差了整整一倍多**。直接影响三处：OTA 的观察窗口、心跳节拍、翻页手感预期；固件里那个 12 秒节流也应改成 25 秒量级。
+
+**② `CONFIG_PM_SLP_DISABLE_GPIO` 在 ESP32-S3 上是被强制的，且 defaults 里的写法会被静默忽略**。
+`home_power.c` 注释原文：`ESP_SLEEP_GPIO_RESET_WORKAROUND` 默认为 y，且它会 `select PM_SLP_DISABLE_GPIO if FREERTOS_USE_TICKLESS_IDLE`。
+后果：在 `sdkconfig.defaults` 里写 `# CONFIG_PM_SLP_DISABLE_GPIO is not set` **无效**，Kconfig 的 select 优先——**要查生成的 sdkconfig，不能只看 defaults**。
+正确做法是 `gpio_sleep_sel_dis(pin)` 逐脚释放，只放必须在睡眠中保持行为的脚。
+
+**③ 刷新等 BUSY 的那 25 秒里，芯片会掉进 light sleep——CS 悬空会让面板在自己的周期里收到假选中**。
+它的处理：把三个按键、电源锁存 GPIO17、面板电源 GPIO6、状态灯 GPIO3，以及 **CS(11) / RST(10) / DC(9)** 全部 `gpio_sleep_sel_dis()`。
+这解释了我们之前只敢写"开 PM 可能影响 SPI 时序"的那个担心——**机理就是这个，且已有正确解法**。
+
+**④ light sleep 的 GPIO 唤醒必须用电平，不能用边沿**：睡眠时 GPIO 外设不供时钟，边沿永远不会发生，所以用 `gpio_wakeup_enable(pin, GPIO_INTR_LOW_LEVEL)`。
+
+另外两个可直接照抄的点：`CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y`（就是之前建议加的那行日志通道），以及它的**分区表与我们完全一致**（`ota_0`/`ota_1` 各 `0x3f0000` + `assets` 8 MB），说明我们的布局就是这块板的标准做法。
+
+它的中文化也值得学：Noto Sans CJK 的 GB2312 子集（6763 字）、**按字断行**、界面文案全中文（`9月15日` 这种日期格式）。我们的思源黑体已编进固件，但中文断行逻辑尚未验证。
+（顺带一个体积参考：它把字体生成为 9.7 MB 的 C 源文件，但 6763 个 16×16 点阵实际只有约 216 KB 数据，源码体积是十六进制字面量的膨胀。）
+
+**为什么不能拿它当底座**：没有日程、没有 OTA（只能 USB 刷）、0.6 之后不再加功能、只在一台 NOTE4C 上验证过。
+
 另有一个非固件但直接可用的工具：`vashzsun/zectrix--feishu-sync` —— 桌面程序（PySide6 + APScheduler），把**飞书日历事件与未完成任务**同步到这块屏，支持定时同步与托盘常驻。注意它推的是**极趣云 API**，要求云端 Key，不是局域网直连。
 
 ---
