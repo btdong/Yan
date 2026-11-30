@@ -14,4 +14,7 @@ add_compile_options(-Wno-missing-field-initializers)
 add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-include${CMAKE_CURRENT_LIST_DIR}/compat/cxx_math_compat.h>")
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-project(xiaozhi)
+# 本项目名决定产物名（yan.elf / yan.bin / yan.map）。
+# 上游此处为 project(xiaozhi)——本仓库是「砚 Yan」，不是小智语音助手，
+# 不要把名字改回去，否则 OTA 包与文档会再次指向别人的产品名。
+project(yan)

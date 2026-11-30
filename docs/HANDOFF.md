@@ -181,13 +181,26 @@ idf.py -DIDF_TARGET=esp32s3 build      # 非交互；set-target 会要交互确�
 
 | 项 | 值 |
 |---|---|
-| `xiaozhi.bin` | 3,252,512 B（3.10 MB），`0x31a120` |
+| `yan.bin` | 3,252,512 B（3.10 MB），`0x31a120` |
 | OTA 槽容量 | 4,128,768 B（3.94 MB），`0x3f0000` |
 | **占用** | **78.8%**，剩余 0.84 MB |
 | Bootloader | 16,640 B（自身分区剩余 49%） |
 | 四个新模块 | 全部链接进 ELF（`schedule_renderer` / `schedule_storage` / `ble_control` / `ota_manager` 均在 `.map` 中） |
 
 > 剩余 0.84 MB 是这块屏的**功能预算上限**。再加中文字库、图形库、更多协议都会啃这块，超了就编不过（app 分区固定 3.94 MB）。
+
+### 产物名与「小智」血统
+
+产物曾叫 `xiaozhi.bin`，因为 `CMakeLists.txt:17` 是上游的 `project(xiaozhi)`——ESP-IDF 用 `project()` 名给产物命名。
+本仓库已改为 `project(yan)`，产物现为 **`yan.bin` / `yan.elf` / `yan.map`**（体积不变，`0x31a120`）。
+
+仍在仓库里出现 `xiaozhi` 的地方**都不是我们的身份**，不要改：
+
+| 位置 | 是什么 |
+|---|---|
+| `main/components/78__xiaozhi-fonts/` | 上游字体组件目录名，改了要连 CMake 一起动 |
+| `scripts/spiffs_assets/build_all.py` 的 `wn9_nihaoxiaozhi_tts` | 语音唤醒词模型名（"你好小智"），是模型文件名不是项目名 |
+| `managed_components/espressif__esp-sr/` | 乐鑫语音库自带的唤醒词列表 |
 
 ### 编译踩的三个坑（换机器必踩，务必先看）
 
