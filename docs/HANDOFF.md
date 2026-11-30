@@ -400,6 +400,32 @@ ESP-IDF 官方文档（[睡眠模式 · ESP32-S3](https://docs.espressif.com/pro
 
 ---
 
+## 七之二、社区固件横向调查（2026-12-01，GitHub API 实查）
+
+Wiki 只列了 10 个四色项目，GitHub 实际搜到 **21 个**。按"是否是可编译的完整固件"筛完，值得看的四个：
+
+| 项目 | 星 | 体量 | 性质 | 有 OTA | 有本地日程 |
+|---|---|---|---|---|---|
+| `alexclmy/Paperwake` | 9 | 1173 文件 | **上游同源的大改 fork** + PC 排版器 | ❌ | 半（推送式） |
+| `ckwcfm/note4c` | 0 | 61 文件 | **从零重写**的精简固件 + host 核心 | ✅ A/B + GitHub Release | ✅ `.ics` 订阅 |
+| `KyleBing/zectrix-note4c-carte` | 0 | 183 文件 | 中文多 App 固件 | ❌ | ✅ 日程/待办 |
+| `fiedoruk/emini-home` | 35 | 153 文件 | 独立精简固件（自写 components） | ❌ | ❌ |
+
+**最该读的是 `ckwcfm/note4c`**（MIT）。它独立解决了我们没做好的几件事：
+
+- `components/note4c_core/src/ics_parser.cpp` **43 KB**：完整 RFC 5545（行折叠、`VTIMEZONE`、`RRULE` 四种频率、`EXDATE`、`RECURRENCE-ID`、跨天全天事件）。我们的 `push_schedule.py` 只做了最小解析。
+- `components/note4c_core/` 是**可在 PC 上编译的纯逻辑层**，配 `tests/`（C++ + Python）和 `examples/simulator.cpp`、`examples/calendar_preview.cpp`——**没有硬件也能跑测试和出图**。这正是 `PLAN.md` 里说的"PC 端渲染预览"。
+- `firmware/main/github_ota.cpp`（20 KB）+ `.github/workflows/release.yml`：A/B 槽写入 + 镜像 hash 校验 + 从 GitHub Release 自动查更新。与我们 `ota_manager` 思路相同，但多了自动更新入口。
+- `docs/HARDWARE_SAFETY.md` + `tools/backup_flash.py`：把"先备份 16MB"做成了工具。
+
+`Paperwake` 的价值在渲染：它的编辑器在 PC 上跑**与设备同一套打包代码**（"same code that packs the bytes, pixel for pixel"），还有 CC0 图库与抖动算法；但它是**推送式**（PC 排版 → 局域网推图），设备端不存日程，且**没有 OTA**。
+
+**没人做我们这套组合**：设备端本地日程 + BLE 双向命令通道 + 双信号回滚确认。这是可以继续守住的差异点。
+
+另有一个非固件但直接可用的工具：`vashzsun/zectrix--feishu-sync` —— 桌面程序（PySide6 + APScheduler），把**飞书日历事件与未完成任务**同步到这块屏，支持定时同步与托盘常驻。注意它推的是**极趣云 API**，要求云端 Key，不是局域网直连。
+
+---
+
 ## 八、工具清单
 
 | 工具 | 用途 | 依赖 |
