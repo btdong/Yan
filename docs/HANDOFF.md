@@ -1,0 +1,352 @@
+# 交接文档 — NOTE4C 日程固件
+
+> 写给接手的 agent 或开发者。**本文件第一原则：明确区分"已验证"和"只是核对过"，不要把静态核对当成能跑。**
+> 最后更新：2026-11-29
+
+---
+
+## 一、这个项目是什么
+
+给 **极趣实验室 Zectrix NOTE4C**（4.2 寸四色 BWRY 墨水屏，ESP32-S3）做的日程看板固件。在社区开源固件基础上二次开发，让这块屏**本地运行日程程序**——日程存在设备 SPIFFS 里，固件自己按日期查询、排序、排版、渲染，断网也能翻页；同时提供 BLE 远程控制和 Wi-Fi OTA。
+
+**用途场景**：律师桌面日程牌，开庭红、截止黄、普通黑，早上扫一眼就知道当天安排。
+
+---
+
+## 一之补、关键设计决策（已定，勿反复）
+
+| 编号 | 决策 | 日期 | 理由 |
+|---|---|---|---|
+| **D1** | **保留 A/B 双 OTA 槽，放弃离线语音 TTS** | 2026-11-29 | 回滚是保命能力；离线播报是锦上添花 |
+| **D2** | 不合并社区固件的单槽分区方案 | 2026-11-29 | 与 D1 互斥，二者抢同一块 4MB |
+| **D3** | 暂不接天气功能 | 2026-11-29 | 用户明确不需要 |
+
+**D1 的具体后果（照此执行）**
+
+- 分区表**保持不动**：`ota_0` 3.94MB + `ota_1` 3.94MB + `assets` 8MB（`partitions/v2/16m.csv` 已是此布局）
+- **不合并** `245fbd2c`（社区把 voice_data 还给照片——前提是他们已是单槽方案）
+- **不合并** `ef7b8c2e` 中的 `weather_speaker.*`、`lingtts_*` 分区与相关 `idf_component` 依赖（TTS 正是那 3MB 的来源）
+- **允许合并**（纯底层、不占分区）：
+  - `f9a9e942` 深睡漏电：电源脚禁用内部上拉（注释实测 **~70µA/脚**）+ 面板断电前 park MOSI/SCK + 深睡后跳过白屏刷新 + `CONFIG_PM_ENABLE=y`
+  - `de096c80` RTC 时间与耗电诊断：PCF8563 存 UTC + VL 标志检查 + RC 时钟漂移补偿 + `power_diag`（用于定时唤醒的精度与耗电评估）
+
+**一个容易混淆的边界**：天气「显示」和天气「播报」是两件事。
+
+| | 组成 | 代价 |
+|---|---|---|
+| 天气显示 | `qweather_client` + `ink_weather_data` + `weather_prefs` | **不占分区**，只占固件槽几百 KB |
+| 天气播报 | `weather_speaker` + `lingtts_model` 2MB + `lingtts_fe` 1MB | **3MB 分区** ← 这才是与回滚冲突的部分 |
+
+按 D3 暂不接。若将来只想要"屏上显示今天天气"，**不必为此放弃回滚**。
+
+**如果将来反悔改成单槽**：不能只改 CSV——`ota_manager` 的回滚能力建立在「双槽 + otadata 状态机」上，改单槽等于整套 OTA 作废，必须同步重写。
+
+---
+
+## 二、代码位置与仓库状态
+
+```
+C:/Users/Sherdon/WorkBuddy/2026-11-29-07-26-27/eink-calendar/
+├── ref-firmware/          # git 仓库，ESP-IDF 工程在 ref-firmware/firmware/
+├── tools/                 # 电脑端工具（纯 Python 标准库 + bleak）
+├── PLAN.md                # 可运行性评估与分阶段编码计划
+└── HANDOFF.md             # 本文件
+```
+
+**分支**：`schedule-calendar`（基于上游 `2bp`）
+
+**提交历史**（从旧到新）：
+
+| 提交 | 内容 |
+|---|---|
+| `2cf69b7` | 日程应用主体：存储 + 三视图渲染 + 局域网 CRUD + 推送工具 |
+| `a4f20fa` | 修日程存储：`Load()` 失败时中止写入（否则读失败会清空日程） |
+| `4312784` | BLE 远程控制通道：命令队列 + `0xF004` 状态 notify + 降广播间隔 |
+| `4639d67` | Wi-Fi OTA + 双信号回滚确认 |
+
+**⚠️ 本地 `origin` 指向 ghproxy 镜像的 `LazyYoun/youn-ink-fourcolor-firmware`，是别人的仓库，没有写权限。要推代码必须先建自己的远端。**
+
+**⚠️ 底座来源不一致（必须处理）**：
+- 我们 clone 的是 `LazyYoun/youn-ink-fourcolor-firmware` 的 `2bp` 分支
+- Wiki 社区收录并验证过的是 `shiqizhenyes/youn-ink-fourcolor-firmware` 的 `2bp-community` 分支（NOTE4C 四色 v6.6.3.1）
+- **两者不是同一分支**。上机前应 diff 一遍，重点看 EPD 驱动、分辨率、颜色映射是否一致
+
+---
+
+## 三、环境要求
+
+| 项目 | 值 |
+|---|---|
+| 框架 | **ESP-IDF v6.0**（上游 README:128 `source ~/Documents/esp/v6.0/esp-idf/export.sh`） |
+| 目标芯片 | ESP32-S3 |
+| 分区表 | `partitions/v2/16m.csv`（sdkconfig.defaults:15） |
+| Flash | 16MB，**第一次刷机前必须完整备份** |
+| 依赖声明 | `dependencies.lock` 只写 `>=5.0`/`>=5.3`，**没有一处 pin 6.0** |
+| 电脑端 | Python 3.8+；BLE 工具需 `pip install bleak` |
+
+**编译**：
+```bash
+cd eink-calendar/ref-firmware/firmware
+idf.py set-target esp32s3
+idf.py build
+```
+
+**⚠️ 首次编译前建议先改一处**：`sdkconfig.defaults.esp32s3:37-38` 只有 `CONFIG_BT_ENABLED=y` + `CONFIG_BTDM_CTRL_MODE_BLE_ONLY=y`，**没有显式 `CONFIG_BT_BLUEDROID_ENABLED`**。代码用的是 Bluedroid API（`esp_ble_gatts_*`），若 IDF 6.0 默认落到 NimBLE，整套 BLE 代码编译不过。补上这行零成本。
+
+---
+
+## 四、我们加了什么（4 个模块）
+
+| 模块 | 文件 | 职责 |
+|---|---|---|
+| 日程存储 | `main/common/schedule_storage.h/.cc` | cJSON + SPIFFS，tmp+rename 原子写，HTTP CRUD `/api/events` |
+| 日程页面 | `main/ui/renderers/rawdraw/schedule_renderer.h/.cc` | 日/月/详情三视图，四色语义，远程控制接口 |
+| BLE 控制 | `main/common/ble_control.h/.cc` | 命令队列（BTC task 入队 → UI 线程消费），`0xF004` 状态快照 |
+| OTA 回滚 | `main/common/ota_manager.h/.cc` | 双信号健康确认 + SHA256 校验 + `mark_valid` 补链 |
+
+**接入点**（改过的上游文件）：
+- `main/CMakeLists.txt` — 注册 4 个新源文件
+- `main/application.h/.cc` — 初始化、主循环心跳、`RequestManualSleep`、`OnBootDoubleClick`
+- `main/ui/rawdraw_ui_manager.h/.cc` — 新页面 ID、渲染器注册、快捷切换
+- `main/ui/renderers/rawdraw/ap_transfer_server.cc` — 挂载 `/api/events` 与 `/api/ota/*`
+- `main/common/ble_gatt_service.h/.cc` — `0xF004` 特性、命令路由
+- `main/common/bluetooth_manager.cc` — 广播间隔 20~40ms → 1000~2000ms
+
+---
+
+## 五、⚠️ 验证状态：哪些是真的，哪些只是核对
+
+### 已验证（可复现）
+- `tools/` 三个 Python 工具的语法与结构布局（`push_schedule.py` 的 ICS 解析有真实断言测试，跑通过）
+- 32 字节状态快照的 struct 布局对齐（`<2sBBBBHBBBBBBIBBB11s` = 32 字节）
+- 括号平衡、符号存在性、API 签名形似
+
+### 未验证（**最重要的一段**）
+- ❌ **从未编译**——本机没有 ESP-IDF、没有交叉编译器
+- ❌ **从未上机**——实物屏还没到手
+- ❌ BLE 广播能否被发现、GATT notify 实际投递
+- ❌ OTA 写槽、重启、坏镜像回滚是否真能工作
+- ❌ 四色屏三视图渲染效果、长按事件、12s 节流下的手感
+- ❌ NFC 场检测唤醒、RTC 闹钟唤醒
+
+**接手后第一件事不是写功能，是编译。** 见 `PLAN.md` 阶段 0。
+
+---
+
+## 六、已知缺陷清单（带行号，均已核实）
+
+### P1 数据安全（会静默毁数据）
+| 位置 | 问题 |
+|---|---|
+| `photo_storage.cc:337` | `format_if_mount_failed = true` —— 一次挂载失败就格式化 8MB，照片和日程一起无声清空 |
+| `main.cc:60-66` | NVS 写满即 `nvs_flash_erase()`，Wi-Fi 凭据和所有设置一起没 |
+
+### P2 功能残缺
+| 位置 | 问题 |
+|---|---|
+| `application.cc:624-626` | `CanEnterSleepMode()` 直接 `return false`，一票否决整个休眠判决层 |
+| `weather_api.cc:379` | `weather_api_init` 有定义、**全仓库零调用**，天气页永远无数据 |
+| `config.h:23/24/27` | 按键宏还叫 `TODO_UP_BUTTON_GPIO`，硬件确认流程没走完 |
+
+### 已撤销的误判
+- ~~`photo_storage.cc:267-273` 有 use-after-free~~ —— **错误**。逐行核对：先判空 → `fputs` → `free` → `cJSON_Delete`，代码正确。上游 `ap_transfer_server.cc:782` 与我们 `schedule_storage.cc:160-169/293-299` 的 cJSON 释放也都正确。
+
+---
+
+## 七、深度唤醒方案（现状 + 缺口）
+
+这一节是当前最值得动的地方，单独详述。
+
+### 7.1 现有三层结构
+
+**① 判决层 `SleepManager`（`common/sleep_manager.cc`，137 行，已编译）**
+- 设计：忙投票（Net/Audio/Display/Ui/Nvs/Todo/Protocol）+ hold/release + 时间截止
+- **实际状态：投票在跑，判决没人问**
+  - `sm_kick` / `sm_set_busy` 真的被调用：`custom_lcd_display.cc:164/353/393/413/1389/1424/1540`、`audio_service.cc:789`
+  - 但 `CanSleepNow()` / `PrepareForLightSleep()` / `ScheduleTimerWakeup()` **全仓库零调用**
+  - 且 `CanSleepNow()` 第一行就 `if (!Application::GetInstance().CanEnterSleepMode()) return false;`，而后者恒 `false` —— 即使有人问，答案也永远是"不能睡"
+- `ScheduleTimerWakeup()`（`sleep_manager.cc:114-122`）**内部有真正的 `esp_sleep_enable_timer_wakeup`**，但从未被调用
+
+**② 触发层（唯一真正生效的路径）**
+- `ArmSyncSleepTimer()`（`application.cc:495`）：NVS `sync_interval` 默认 **30 分钟**，`esp_timer` 单次触发 → `EnterScheduledSleep()`
+- **武装时机只有三处**：Wi-Fi 连上（`application.cc:345`）、局域网 HTTP 关闭（:258）、相册轮播关闭（:223）
+- **⚠️ 启动时不武装**。也就是说：**Wi-Fi 连不上就永不休眠**，一直全速运行耗电
+
+**③ 执行层**
+- `EnterScheduledSleep()`（`application.cc:535-556`）：检查本地 HTTP 服务/轮播 → `ota_manager::ConfirmBootNow()` → `esp_wifi_disconnect()` → `esp_wifi_stop()` → `esp_sleep_enable_ext0_wakeup(GPIO0, 0)` → `esp_deep_sleep_start()`
+- `EnterManualSleep()`（`application.cc:558-579`）：同上，多一步停 HTTP 服务，供 BLE `sleep` 命令调用
+- `ap_transfer_server.cc:167-168`：传图模式退出时也走同一套
+
+### 7.2 能做到什么（诚实结论）
+
+| 能力 | 现状 |
+|---|---|
+| 深睡功耗 | 可达 ~7 µA（ESP32-S3 datasheet 量级），2000mAh 理论数月 |
+| **自主唤醒** | ❌ **做不到**。唯一唤醒源是 `ext0` = BOOT 键（GPIO0，低电平） |
+| 唤醒后果 | 等于冷启动：bootloader → `app_main` → 全量初始化，几秒 |
+| 唤醒后行为 | `application.cc:311-317`：闪 LED + 请求刷新一次，然后等 Wi-Fi 重连 |
+| 定时刷新日程 | ❌ 做不到 —— 睡下必须人手按 |
+
+**一句话：现在的屏是"待机到天荒地老、按一下才亮"的相框，不是日程牌。**
+
+### 7.2.1 能不能"网络唤醒"或"蓝牙唤醒"——**不能，是硬件限制，别在这上面浪费时间**
+
+ESP-IDF 官方文档（[睡眠模式 · ESP32-S3](https://docs.espressif.com/projects/esp-idf/zh_CN/v5.1.5/esp32s3/api-reference/system/sleep_modes.html)）原文：
+
+> 在 Light-sleep 和 Deep-sleep 模式下，无线外设会被断电。因此，在进入这两种睡眠模式前，应用程序必须调用恰当的函数……来禁用 Wi-Fi 和 Bluetooth。在 Light-sleep 或 Deep-sleep 模式下，**即使不调用这些函数也无法连接 Wi-Fi 和 Bluetooth**。如需保持 Wi-Fi 和 Bluetooth 连接，请启用 Wi-Fi 和 Bluetooth Modem-sleep 模式和自动 Light-sleep 模式。
+
+含义：深睡时 RF、Wi-Fi MAC、BT Link Controller 全部断电，**没有任何"收包唤醒"机制**（ESP32 没有 PC 的 WoWLAN 对应物）。所以：
+
+| 方式 | 深睡 7 µA 下能否唤醒 |
+|---|---|
+| RTC 定时器 | ✅ |
+| GPIext0 / ext1（仅 RTC GPIO：GPIO0~21） | ✅ |
+| 触摸 | ✅ |
+| ULP-RISC-V | ✅ |
+| Wi-Fi 数据包 / DTIM | ❌ 射频已断电 |
+| BLE 连接 / 广播 | ❌ 控制器已断电 |
+| UART | ❌ 仅支持 Light-sleep |
+
+**想要手机随时能连上 → 就必须不睡。代价（ESP32-S3 官方量级）：**
+
+| 模式 | 电流 | 相对深睡 |
+|---|---|---|
+| Deep-sleep | **7 µA** | 1× |
+| Light-sleep（外接 32.768kHz 晶振） | ~230~240 µA | ~33× |
+| Modem-sleep（Wi-Fi 保连接，CPU 运行，RF 间歇关） | ~17.9 mA | ~2500× |
+
+**因此三条可选路线**：
+1. **定时唤醒**（RTC 闹钟 / `esp_sleep_enable_timer_wakeup`）——7 µA，日程牌正解（早上自动亮）
+2. **NFC 碰一碰唤醒**（GPIO7 场检测 → ext1）——7 µA，唯一"零静态功耗的隔空交互"，这是这块板独有的
+3. **保持在线**（BLE 广播 或 Wi-Fi Modem-sleep）——放弃深睡，电流涨 33~2500 倍，只在"必须随时远程指挥"时才值得
+
+**代码现状（已核对）**：
+- 真实唤醒源只有 `ext0(GPIO0)`：`application.cc:554`、`:572`、`ap_transfer_server.cc:167`
+- `esp_sleep_enable_timer_wakeup` 只出现在死代码 `sleep_manager.cc:118` 和 `main.cc:53`（掉电重启保护用 500ms）
+- `bluetooth_manager::Disable()` 只在 `RequestManualSleep()`（`application.cc:590-594`）调用；**定时休眠路径没关 BLE**，随它一起进深睡。功能上无碍（射频本来断电），但按官方建议睡前应显式 disable，建议补齐
+
+### 7.3 硬件其实全齐，差三处接线
+
+| 硬件 | 现状 |
+|---|---|
+| **PCF8563 RTC** | 驱动完整：`SetAlarm(tm)`、`DisableAlarm()`、`EnableInterrupt()`、`IsAlarmFired()`、`ClearAlarmFlag()`，连倒计时 `StartCountdownTimer(sec)` 都有（`rtc_pcf8563.h`） |
+| **RTC INT 引脚** | `config.h:36` `RTC_INT_GPIO = GPIO_NUM_5`，属于 ESP32-S3 的 RTC GPIO（0~21），**可以作唤醒源** |
+| **内部 RTC 定时器** | `esp_sleep_enable_timer_wakeup(us)` 直接用，不需要外部芯片 |
+| **NFC 场检测** | FD = GPIO7，同样是 RTC GPIO，可作"碰一碰唤醒" |
+
+**要补的三处：**
+
+1. **睡前设闹钟**：`EnterScheduledSleep` / `EnterManualSleep` 在 `esp_deep_sleep_start()` 前调用 `rtc->SetAlarm(下一个刷新时刻)` + `rtc->EnableInterrupt(true)`
+2. **`ext0` 改 `ext1`**：`ext0` 只支持**一个**引脚，要同时支持 BOOT 键和 RTC INT，必须换 `esp_sleep_enable_ext1_wakeup(BIT(GPIO0) | BIT(GPIO5), ESP_EXT1_WAKEUP_ANY_LOW)`
+3. **醒来按因分流**：现在只判 `ESP_RST_DEEPSLEEP`。要再细分 `esp_sleep_get_wakeup_cause()`：闹钟唤醒 → 刷当天日程 → **不连 Wi-Fi 直接再睡**；按键唤醒 → 正常交互流程
+
+### 7.4 两个必须注意的坑
+
+- **精度**：ESP32 内部 RC 振荡器做定时唤醒有偏差（典型 ±5%），30 分钟可能差一分多钟，一天累计就难看了。**日程牌应该用 PCF8563**——它自带 32.768kHz 晶振，深睡时独立供电，闹钟准。
+- **OTA 与深睡冲突**：深睡唤醒会重新走 bootloader。若 `SKIP_VALIDATE_IN_DEEP_SLEEP` 生效，OTA 状态检查被跳过。所以两个睡前路径都已加了 `ota_manager::ConfirmBootNow()`——改动这块时**不要删掉它**。
+
+### 7.5 顺带一个耗电真相
+
+每次唤醒要全刷四色屏，10~12 秒，期间 MCU 全速。**主要开销是这 10 秒，不是睡眠本身。** 所以优化顺序是：先减少刷新次数（内容没变就不刷、合并更新），再谈唤醒频率。
+
+---
+
+## 七之补、NFC 能力边界：**不能当门禁卡 / 打印卡用**
+
+### 结论
+
+**这块板的 NFC 只能当"标签"，不能当"卡"，也读不了别人的卡。** 三层都堵死：
+
+| 层次 | 事实 | 后果 |
+|---|---|---|
+| 没有读卡器 | GT23SC6699 官方定位是 `Energy Harvesting NFC Forum Type 2 Tag with field detection pin and I2C interface`；三种用法只有「MCU 共享 EEPROM」「SRAM 透传」「能量收集取电」 | **读不出原卡的 UID 和内容**，复制从源头就断了 |
+| 协议族不对 | 它是 NFC Forum **Type 2**（NTAG 同族）。门禁/打印卡绝大多数是 **Mifare Classic（M1/S50）**，靠扇区 Key A/B 认证 | 读卡器发认证指令时，Type 2 芯片收到的是**无效命令**，直接不开门。这是协议层不可能，不是"没配好" |
+| UID 不可改 | Type 2 标签 UID 出厂固定；M1 复制卡（UID/CUID/FUID）之所以能"骗"读卡器，靠的就是可写 0 扇区 | 很多门禁/打印系统绑定 UID 做防复制，改不了 UID 就过不去 |
+
+补充：若原卡是 **125kHz ID 卡**，那连频段都不同（NFC 是 13.56MHz），物理上无法应答。
+
+### 怎么判断手上那张打印卡是什么类型
+
+用手机装 NFC Tools / TagInfo，把卡贴上去看：
+
+- 显示 **Mifare Classic 1K / 16 sectors** → M1 卡，本板无法模拟
+- 显示 **Type 2 / NDEF** → 本身就是标签，不是门禁卡
+- 手机**完全无反应** → 大概率 125kHz ID 卡，更不可能
+
+### 真要去掉那张实体卡，走别的路
+
+1. 手机钱包模拟（多数安卓支持模拟未加密 M1；加密的看机型）
+2. 买 CUID / FUID 复制卡（几块钱，比改固件靠谱得多）
+3. 找发卡方补一张——最省事
+
+### 本板 NFC 的正确用途
+
+不是当卡，是**当唤醒开关**：手机贴一下 → 场检测拉低 GPIO7 → ext1 唤醒深睡的屏幕 → 刷出当天日程。零静态功耗、免配对、免 Wi-Fi。见 §7.2.1。
+
+---
+
+## 八、工具清单
+
+| 工具 | 用途 | 依赖 |
+|---|---|---|
+| `tools/push_schedule.py` | 推日程（JSON / ICS 导入，标题含"开庭/截止"自动判色） | 标准库 |
+| `tools/ble_control.py` | BLE 控制：`page` / `key` / `goto` / `refresh` / `sleep` / `status` / `watch` | `bleak` |
+| `tools/ota_push.py` | OTA 推送：分块上传 + SHA256 + 重启后自动验证 | 标准库 |
+
+BLE 命令示例：
+```bash
+python tools/ble_control.py status
+python tools/ble_control.py goto 2026-11-30 --view day
+python tools/ble_control.py page schedule
+```
+
+---
+
+## 九、给接手者的三条约定
+
+1. **不要把"静态核对通过"说成"能运行"。** 本项目所有结论的判定边界写在 `PLAN.md` 附录，改动前先读。
+2. **动 `sdkconfig` 要谨慎。** 尤其 `BOOTLOADER_SKIP_VALIDATE_ALWAYS=y` 与 OTA 回滚的关系、BT 协议栈选择。改之前先跑通一次编译做基线。
+3. **刷机前先备份 16MB Flash。** 这是所有白屏事故的唯一解药，四色屏刷错固件（如黑白版固件）会白屏且回滚救不了。
+
+---
+
+## 九之补、另一块开发板：小纸 Pico（**独立项目，勿混入本仓库**）
+
+作者已决定两台都买（2026-11-30）。**本仓库只管 NOTE4C，小纸 Pico 另开工程。**
+
+| 项目 | 小纸 Pico（RDP-G01-W） |
+|---|---|
+| 价格 | ¥429 |
+| MCU | ESP32-S3，512KB SRAM + 8MB PSRAM + 16MB Flash |
+| 屏 | 4.7″ **684×1216**、约 297 PPI、**原生 16 灰阶（黑白）**、**竖屏**、无背光 |
+| 交互 | 两点电容触控（CST836U）+ 3 个**触摸**按键 + 加速度计（SC7A20HTR）+ 蜂鸣器 |
+| 存储 | microSD（最大 512GB，FAT32） |
+| 电 | 2050mAh **可更换**电池，USB-C |
+| 无线 | Wi-Fi 2.4G + BLE 5.0 @ 2Mbps PHY |
+| 无 | NFC、麦克风、喇叭 |
+
+**关键差异（决定了代码不可复用）**
+
+- **框架版本不同**：小纸 Pico 要 **ESP-IDF v6.1**，本仓库要 **v6.0** → **必须两套工具链并存**，导出脚本分开
+- **分辨率/方向/颜色/驱动全不同**：本仓库的 `schedule_renderer.cc` 全部坐标基于 400×300 横屏四色，**一行都不能用**
+- **官方开源**：`MindReset/read_pico_firmware`，主体 **Apache-2.0**；扩展点清晰——`main/apps/` 写 `app_desc_t` 回调 + `main/app/app_registry.c` 注册；`tools/` 有字体与图片转换脚本
+
+**三条硬限制**
+
+1. **屏幕 VCOM 出厂锁在 PMU 里**，启动时读取，不提供用户修改入口 → 驱动可改，但**换屏基本不可能**
+2. **EPD 驱动基于 epdiy，LGPL-3.0-or-later** → 自用随意；**分发修改后的驱动须按 LGPL 开源驱动改动**（Apache 主体不覆盖这部分）
+3. `sdkconfig.defaults` 的 120MHz Flash/PSRAM 时序**绑具体 Flash 型号**，官方明说 `sdkconfig.ci` 只用于编译检查，别套到别的板子
+
+**分工建议**：NOTE4C 做桌面日程牌（颜色语义是它的独有能力）；小纸 Pico 做案卷速览 / 阅读器（灰阶 + 触控 + 便携）。
+
+---
+
+## 十、下一步（按 `PLAN.md`）
+
+1. **阶段 0**：装 ESP-IDF v6.0 → `idf.py build`，拿到第一份报错清单
+2. **阶段 1**：收敛编译错误（优先查 Bluedroid 配置、mbedtls 版本分支、`driver` 组件拆分）
+3. **阶段 2**：diff `2bp` vs `2bp-community`，决定是否对齐底座
+4. **阶段 3**：上机冒烟（先备份 Flash）
+5. **阶段 4-6**：数据安全 → 休眠唤醒 → OTA 回滚验收
+
+**待决策**：是否对齐 `2bp-community`、天气模块接线还是摘掉、BLE 5.0 2M PHY 要不要做（建议不做）。
