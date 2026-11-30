@@ -14,21 +14,12 @@
 
 #include <esp_http_server.h>
 
-#include <mbedtls/sha256.h>
-#include <mbedtls/version.h>
+#include <psa/crypto.h>
 
-// ESP-IDF 5.x ships mbedTLS 2.28 (functions suffixed _ret); ESP-IDF 6.0 ships
-// mbedTLS 3.x (suffix dropped). Support both so this compiles on the 2bp branch
-// regardless of which IDF the builder has installed.
-#if defined(MBEDTLS_VERSION_MAJOR) && MBEDTLS_VERSION_MAJOR >= 3
-#define OTA_SHA_STARTS(c, is224) mbedtls_sha256_starts(c, is224)
-#define OTA_SHA_UPDATE(c, d, n)  mbedtls_sha256_update(c, d, n)
-#define OTA_SHA_FINISH(c, o)     mbedtls_sha256_finish(c, o)
-#else
-#define OTA_SHA_STARTS(c, is224) mbedtls_sha256_starts_ret(c, is224)
-#define OTA_SHA_UPDATE(c, d, n)  mbedtls_sha256_update_ret(c, d, n)
-#define OTA_SHA_FINISH(c, o)     mbedtls_sha256_finish_ret(c, o)
-#endif
+// Hash API note: ESP-IDF 5.x shipped mbedTLS 2.28 (mbedtls_sha256_*_ret),
+// ESP-IDF 6.0 ships mbedTLS 4.x where <mbedtls/sha256.h> is now a *private*
+// header and the public hash API is PSA Crypto. PSA_ALG_SHA_256 exists in both
+// mbedTLS 3 and 4, so going through PSA keeps this portable across IDF versions.
 
 #include <algorithm>
 #include <atomic>
@@ -76,8 +67,35 @@ std::atomic<uint32_t> g_heartbeat_count{0};
 std::atomic<uint32_t> g_render_pulses{0};
 bool g_confirm_logged = false;
 
-mbedtls_sha256_context g_sha_ctx;
+psa_hash_operation_t g_sha_op = PSA_HASH_OPERATION_INIT;
 bool g_sha_active = false;
+
+bool ShaStart() {
+    // Idempotent; needed before the first PSA call in the process.
+    if (psa_crypto_init() != PSA_SUCCESS) return false;
+    psa_hash_abort(&g_sha_op);  // release anything left from a previous session
+    g_sha_op = psa_hash_operation_init();
+    return psa_hash_setup(&g_sha_op, PSA_ALG_SHA_256) == PSA_SUCCESS;
+}
+
+bool ShaUpdate(const void* data, size_t len) {
+    if (!g_sha_active) return false;
+    return psa_hash_update(&g_sha_op, static_cast<const uint8_t*>(data), len) == PSA_SUCCESS;
+}
+
+bool ShaFinish(uint8_t out[32]) {
+    size_t olen = 0;
+    psa_status_t st = psa_hash_finish(&g_sha_op, out, 32, &olen);
+    g_sha_active = false;
+    return st == PSA_SUCCESS && olen == 32;
+}
+
+void ShaAbort() {
+    if (g_sha_active) {
+        psa_hash_abort(&g_sha_op);
+        g_sha_active = false;
+    }
+}
 
 void SendJson(httpd_req_t* req, const std::string& json) {
     httpd_resp_set_type(req, "application/json");
@@ -150,10 +168,7 @@ bool HexToBytes(const std::string& hex, uint8_t* out, size_t out_len) {
 }
 
 void ResetSession() {
-    if (g_sha_active) {
-        mbedtls_sha256_free(&g_sha_ctx);
-        g_sha_active = false;
-    }
+    ShaAbort();
     if (g_ota_handle != 0) {
         // Release the ota_ops entry. For an already-ended handle this returns
         // ESP_ERR_NOT_FOUND (harmless); for a live/failed handle it frees the
@@ -300,7 +315,7 @@ void Init() {
     // Rollback detection: a pending_slot recorded by Commit() that differs from
     // the running partition means the bootloader rolled back on the last boot.
     std::string pending = NvsGetStr(kNvsPendingSlot);
-    std::string running_label = running->label ? running->label : "";
+    std::string running_label = running->label;  // label is a fixed char[] array
     if (!pending.empty() && !running_label.empty() && pending != running_label) {
         g_rollback_detected = true;
         ESP_LOGE(kTag, "ROLLBACK DETECTED: expected slot '%s', running '%s'",
@@ -434,20 +449,21 @@ bool Begin(uint32_t image_size, const std::string& sha256_hex, std::string& erro
         return false;
     }
 
-    mbedtls_sha256_init(&g_sha_ctx);
-    OTA_SHA_STARTS(&g_sha_ctx, 0);  // 0 = SHA-256
+    if (!ShaStart()) {
+        error = "sha256 init failed";
+        return false;
+    }
     g_sha_active = true;
 
     esp_err_t err = esp_ota_begin(target, image_size, &g_ota_handle);
     if (err != ESP_OK) {
         error = std::string("esp_ota_begin: ") + esp_err_to_name(err);
-        mbedtls_sha256_free(&g_sha_ctx);
-        g_sha_active = false;
+        ShaAbort();
         return false;
     }
 
     g_target = target;
-    g_target_label = target->label ? target->label : "";
+    g_target_label = target->label;  // label is a fixed char[] array
     g_expected_size = image_size;
     g_expected_sha = sha256_hex;
     for (char& c : g_expected_sha) {
@@ -485,7 +501,12 @@ bool WriteChunk(uint32_t offset, const uint8_t* data, size_t len, std::string& e
         g_last_error = error;
         return false;
     }
-    OTA_SHA_UPDATE(&g_sha_ctx, data, len);
+    if (!ShaUpdate(data, len)) {
+        error = "sha256 update failed";
+        g_state = State::kError;
+        g_last_error = error;
+        return false;
+    }
     g_received += (uint32_t)len;
     return true;
 }
@@ -501,10 +522,15 @@ bool Commit(std::string& error) {
         return false;
     }
 
-    unsigned char digest[32] = {};
-    OTA_SHA_FINISH(&g_sha_ctx, digest);
-    mbedtls_sha256_free(&g_sha_ctx);
-    g_sha_active = false;
+    uint8_t digest[32] = {};
+    if (!ShaFinish(digest)) {
+        error = "sha256 finalize failed";
+        esp_ota_abort(g_ota_handle);
+        g_ota_handle = 0;
+        g_state = State::kError;
+        g_last_error = error;
+        return false;
+    }
 
     char hex[65] = {};
     for (int i = 0; i < 32; ++i) snprintf(hex + i * 2, sizeof(hex) - i * 2, "%02x", digest[i]);
@@ -559,7 +585,7 @@ const std::string& GetLastError() { return g_last_error; }
 
 std::string GetStatusJson() {
     const esp_partition_t* running = esp_ota_get_running_partition();
-    std::string running_label = (running && running->label) ? running->label : "";
+    std::string running_label = running ? running->label : "";  // label is a fixed char[] array
     esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
     if (running) esp_ota_get_state_partition(running, &state);
 

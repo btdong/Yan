@@ -441,7 +441,7 @@ void ScheduleRenderer::RenderMonth(uint8_t* fb, int width, int height) {
             DrawRoundRect(fb, width, height, cell, 4, WHITE, RED, 1);
         }
 
-        char num[8];
+        char num[12];  // 12 covers a full int plus sign so -Wformat-truncation stays quiet
         snprintf(num, sizeof(num), "%d", d);
         DrawText(fb, width, x + (cell_w - 16) / 2, y + 5, num, body_font_,
                  is_cursor ? WHITE : BLACK, height);
