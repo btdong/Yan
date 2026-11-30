@@ -7,6 +7,7 @@
 #include "boards/zectrix-s3-epaper-4.2/config.h"
 #include "common/photo_storage.h"
 #include "common/schedule_storage.h"
+#include "common/http_control.h"
 #include "common/ota_manager.h"
 #include "settings.h"
 #include "wifi_manager.h"
@@ -442,7 +443,7 @@ bool ApTransferServer::StartAccessPoint() {
 
 bool ApTransferServer::StartHttpServer() {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-    config.max_uri_handlers = 24;  // 原生 12 + 日程 4 + OTA 5 + 余量
+    config.max_uri_handlers = 28;  // 原生 12 + 日程 4 + OTA 5 + 控制 3 + 余量
     config.max_open_sockets = 4;
     config.recv_wait_timeout = 30;  // Large images take time
     config.send_wait_timeout = 10;
@@ -548,6 +549,8 @@ bool ApTransferServer::StartHttpServer() {
     schedule::RegisterHttpApi(server_);
     // OTA 固件更新 API：写备用槽 + SHA256 校验，不碰 assets/nvs 分区
     ota_manager::RegisterHttpApi(server_);
+    // 局域网控制面：与 BLE 共用 ble_control 命令队列；AP 模式才允许取配对码
+    http_control::RegisterHttpApi(server_, IsApMode());
 
     ESP_LOGI(kTag, "HTTP server started at http://%s/", ap_ip_.c_str());
     return true;

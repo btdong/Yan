@@ -79,7 +79,8 @@ idf.py -p COM3 flash monitor
 | 5 | **整屏刷新耗时** | **记录到 0.1 秒** | 这是后续所有优化的基线 |
 | 6 | 深睡 | 30 分钟后睡下（测电流） | 睡不下 → `CHARGE_GPIO_AFFECT_SLEEP` 相关 |
 | 7 | 唤醒 | 按 BOOT 能醒 | 醒不来 → ext0 配置错 |
-| 8 | BLE | 手机/电脑能搜到 `InkScreen` | 搜不到 → Bluedroid 没开 |
+| 8 | **HTTP 控制** | `python tools/http_control.py --host <IP> status` 有 JSON 返回 | 401 → 配对码不对；超时 → httpd 没起 |
+| 8b | **取配对码** | 串口日志搜 `Control pairing code generated` | 没有 → NVS 写入失败 |
 | 9 | BLE 命令 | `ble_control.py status` 有返回 | 无返回 → GATT handle 数不对 |
 | 10 | HTTP | 浏览器能开 `http://设备IP/` | 打不开 → httpd 没起 |
 | 11 | 日程推送 | `push_schedule.py` 能写入 | 失败 → SPIFFS 挂载问题 |

@@ -112,6 +112,22 @@ BLE 命令通道（`ble_control`）和 HTTP API 都是裸的：任何人在蓝�
 
 **顺序建议**：先加 `/api/control` + token（不论 BLE 留不留都要），上机验证"插电不睡"，最后再决定砍不砍 BT。
 
+### ✅ 已实现：局域网控制面（2026-12-01，提交见 git log）
+
+新增 `main/common/http_control.h/.cc`，挂在既有的 httpd 上，**与 BLE 共用同一个命令队列**（`ble_control::Enqueue` → UI 线程 `Drain()`），所以两套入口语义完全一致，不存在"BLE 能做的 HTTP 做不了"。
+
+| 路由 | 作用 |
+|---|---|
+| `GET /api/control?token=XXXXXX&cmd=status` | 返回页面/日期/日程数/电量/Wi-Fi/固件版本（同步，不等主循环） |
+| `GET /api/control?token=XXXXXX&cmd=help` | 命令清单 |
+| `POST /api/control` | body 为 JSON 命令，等价于 BLE 的 `0xF002` |
+| `GET /api/pair` | **仅 AP 模式**返回 6 位配对码；LAN 模式 403 |
+
+- 认证：6 位配对码，首次开机 `esp_random()` 生成存 NVS（namespace `yanctl`），开机日志打印一次；可用 `X-Control-Token` 头或 `?token=` 传。
+- 体积代价：**+5,072 B**（`3,252,512` → `3,257,584`），占用 78.9%。
+- 配套工具 `tools/http_control.py`（纯标准库）：`status / pair / page / key / goto / refresh / sleep`，配对码存 `~/.yan-token`。已用本地假服务器做过端到端测试（8 项断言全过）。
+- **已知信任边界**：AP 模式的 `/api/pair` 只要连上热点就能取码，而热点密码是上游硬编码 `12345678`。即"物理近场"而非密码学。LAN（STA）模式必须手工填一次。
+
 ### 一句话
 
 核心价值不在射频选型，在**"设备自己会醒"**——RTC 闹钟唤醒 + 本地数据渲染，占了这块屏 80% 的用处；射频是剩下的 20%。这三条改完，这套分工才真正站得住。

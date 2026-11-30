@@ -63,3 +63,6 @@ server/firmware/
 *.zip
 *.tar.gz
 *.pbm
+firmware/*.log
+firmware/size_comp.txt
+build_utf8.log
