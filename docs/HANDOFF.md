@@ -64,7 +64,22 @@ C:/Users/Sherdon/WorkBuddy/2026-11-29-07-26-27/eink-calendar/
 | `4312784` | BLE 远程控制通道：命令队列 + `0xF004` 状态 notify + 降广播间隔 |
 | `4639d67` | Wi-Fi OTA + 双信号回滚确认 |
 
-**⚠️ 本地 `origin` 指向 ghproxy 镜像的 `LazyYoun/youn-ink-fourcolor-firmware`，是别人的仓库，没有写权限。要推代码必须先建自己的远端。**
+**远端配置（2026-11-30 已建立）**
+
+| remote | 地址 | 用途 |
+|---|---|---|
+| `origin` | `ghproxy.net` 镜像的 `LazyYoun/...` | **只读**，拉上游用，不可推 |
+| `github` | `ssh://git@ssh.github.com:443/btdong/deng.git` | **私有仓库，可推** |
+
+推送命令（必须带密钥，且走 443 端口）：
+```bash
+export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/id_ed25519_github -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+git push github schedule-calendar
+```
+
+**两个必须知道的坑：**
+1. **本地 git 有全局改写 `github.com → ghfast.top/github.com`**（为下载子模块配的）。ghfast 只代理下载，**push 必然失败**。所以推代码必须走 SSH（`ssh://` 不受 https 改写影响），不能走 https。
+2. **浅克隆不能推**。`git clone --depth 1` 的仓库推上去会报 `remote unpack failed: index-pack failed`（缺祖先对象）。推送前必须先 `git fetch --unshallow origin`。
 
 **⚠️ 底座来源不一致（必须处理）**：
 - 我们 clone 的是 `LazyYoun/youn-ink-fourcolor-firmware` 的 `2bp` 分支
