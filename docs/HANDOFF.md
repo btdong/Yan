@@ -53,7 +53,7 @@ C:/Users/Sherdon/WorkBuddy/2026-11-29-07-26-27/yan/
 └── HANDOFF.md             # 本文件
 ```
 
-**分支**：`main`（基于上游 `2bp`）
+**分支**：`main`（基于上游 `2bp`）。2026-12-01 由 `schedule-calendar` 改名——项目名也从 `eink-calendar` 改为 **砚（Yan）**，因为日程只是第一个应用，底下还有远程控制、OTA 回滚、电源管理这些与"日历"无关的能力。
 
 **提交历史**（从旧到新）：
 
@@ -63,6 +63,11 @@ C:/Users/Sherdon/WorkBuddy/2026-11-29-07-26-27/yan/
 | `a4f20fa` | 修日程存储：`Load()` 失败时中止写入（否则读失败会清空日程） |
 | `4312784` | BLE 远程控制通道：命令队列 + `0xF004` 状态 notify + 降广播间隔 |
 | `4639d67` | Wi-Fi OTA + 双信号回滚确认 |
+| `917d261` | 关掉四个电源脚的上拉漏电（每脚约 70µA） |
+| `0e8bcc6` | 归档设计文档与 PC 端工具（`docs/`、`tools/`）进仓库 |
+| `0106b33` | 文档与工作副本重新同步（修漂移） |
+| `36e2ad4` | 记录远端分支布局与文档漂移坑 |
+| `ca95c46` | 项目改名 砚（Yan） |
 
 **远端配置（2026-11-30 已建立）**
 
@@ -70,6 +75,8 @@ C:/Users/Sherdon/WorkBuddy/2026-11-29-07-26-27/yan/
 |---|---|---|
 | `origin` | `ghproxy.net` 镜像的 `LazyYoun/...` | **只读**，拉上游用，不可推 |
 | `github` | `ssh://git@ssh.github.com:443/btdong/deng.git` | **私有仓库，可推** |
+
+> 仓库名 `btdong/deng` 是临时用的（用户已有仓库）。建议在 GitHub Settings 里改成 **`yan`**，改名后远端地址自动跳转，本地 remote 无需改动。
 
 推送命令（必须带密钥，且走 443 端口）：
 ```bash
@@ -87,6 +94,7 @@ git push github main
 
 > 踩过一次：在 GitHub 上翻 `2bp` 分支的 `docs/`，只看到上游的 `LAN_PHOTO_PUSH_API.md`，误以为文档没推上去。实际是分支选错。
 > `master` 是用 `git push github main:master` 建的影子分支，仅为了让仓库首页能直接展示内容（原来默认分支 `master` 不存在，首页是空的）。
+> **待办**：在 GitHub Settings → Default branch 改成 `main` 之后，可以 `git push github --delete master` 去掉这个影子分支，只剩 `main` + `2bp` 两个。
 
 **两个必须知道的坑：**
 1. **本地 git 有全局改写 `github.com → ghfast.top/github.com`**（为下载子模块配的）。ghfast 只代理下载，**push 必然失败**。所以推代码必须走 SSH（`ssh://` 不受 https 改写影响），不能走 https。
