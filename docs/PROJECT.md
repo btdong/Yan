@@ -114,7 +114,7 @@ python tools/push_schedule.py --host 192.168.1.50 clear
 
 ## 已知限制（务必先看）
 
-1. **未做真机验证**。本机没有 ESP-IDF 工具链，也没有这块屏，代码只做了静态 API 核对和 Python 工具测试。第一次上机请做好刷回备份的准备。
+1. **尚未完成真机验证**。ESP-IDF 6.0 环境已就绪，固件可正常编译出 `yan.bin`（3,257,584 B，占 OTA 槽 78.9%），但渲染、按键、OTA 与回滚链路都还没在实物上跑过。第一次上机请先完整备份 16 MB Flash。
 2. **四色屏强制全刷**，一次刷新 10 秒以上；页面切换和翻日都会等刷新完成，不要连续快按。底层有 12 秒刷新节流。
 3. **BOOT 双击转发函数已写但未在板级接线**——双击/单击在 iot_button 上会互相干扰，实际交互统一用单击 + 长按。
 4. **RTC 闹钟唤醒没做**。PCF8563 的 `SetAlarm()` 现成，但上游 `EnterScheduledSleep()` 没有注册 GPIO5 的 EXT1 唤醒源，所以日程到点不会自动亮屏。要做的话补一行 `esp_sleep_enable_ext1_wakeup(1ULL << RTC_INT_GPIO, ESP_EXT1_WAKEUP_ANY_LOW)` 并在唤醒后重设闹钟。
@@ -211,9 +211,9 @@ python tools/ota_push.py --host 192.168.1.50 --abort          # 中止
 
 ### 必须知道的白屏边界
 1. **OTA 本身很难白屏变砖**：写备用槽 + 双信号确认 + 自动回滚，三层保护。真正会白屏的是**离线烧录刷错固件**（四色屏刷成黑白固件、16m 分区刷成 4m）——回滚救不了，只能重烧。第一次上机务必完整备份 16MB Flash。
-2. **`CONFIG_BOOTLOADER_SKIP_VALIDATE_ALWAYS=y`**：上游开着，bootloader 不验镜像签名。它**不影响 otadata 回滚状态机**（回滚靠 PENDING_VERIFY/VALID 标记，不是签名校验），所以回滚仍有效；但 flash 损坏的镜像也会被尝试启动。若追求极致可靠，可关掉它（代价是启动变慢），但会连 `SKIP_VALIDATE_IN_DEEP_SLEEP` 一起关闭，需重新验证深睡启动时序——**机子没到手前不要动这个配置**。
+2. **`CONFIG_BOOTLOADER_SKIP_VALIDATE_ALWAYS=y`**：上游开着，bootloader 不验镜像签名。它**不影响 otadata 回滚状态机**（回滚靠 PENDING_VERIFY/VALID 标记，不是签名校验），所以回滚仍有效；但 flash 损坏的镜像也会被尝试启动。若追求极致可靠，可关掉它（代价是启动变慢），但会连 `SKIP_VALIDATE_IN_DEEP_SLEEP` 一起关闭，需重新验证深睡启动时序——**在真机验证过深睡唤醒时序之前不要动这个配置**。
 3. **深睡唤醒跳过 OTA 状态检查**：`SKIP_VALIDATE_IN_DEEP_SLEEP` 让深睡唤醒走快速路径，不做 PENDING_VERIFY→ABORTED 转换。所以回滚实际发生在 `esp_restart()` 这类正常复位（OTA 提交后的重启就是），睡前 `ConfirmBootNow` 会在健康时主动确认。这个组合对启动时序敏感，编译后要在真机上专门验证一次 OTA→重启→回滚链路。
-4. **仍未上机验证**：本机无 ESP-IDF、屏未到手。OTA 与回滚只做了 API 签名静态核对和独立代码审查，第一次真机 OTA 前请先用 `--check` 确认状态、并保留旧固件 bin 以便离线恢复。
+4. **仍未上机验证**：固件已能编译出稳定产物，但 OTA 与回滚只做了 API 签名静态核对和独立代码审查。第一次真机 OTA 前请先用 `--check` 确认状态、并保留旧固件 bin 以便离线恢复。
 
 ## 后续可做
 
