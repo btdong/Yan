@@ -1,282 +1,299 @@
-> **说明**：本仓库是个人二次开发，基于 [LazyYoun/youn-ink-fourcolor-firmware](https://github.com/LazyYoun/youn-ink-fourcolor-firmware)（MIT 许可），
-> 与 Zectrix（极趣实验室）官方无所属关系，不是官方固件。刷机有变砖风险，请先完整备份原始 Flash。
+# 砚（Yan）— 四色墨水屏桌面日程终端
 
-# 砚（Yan） — 四色墨水屏桌面终端
+> **版本 `v0.2.0β`（脱敏版）**
+> 硬件：Zectrix 极趣 NOTE4C · ESP32-S3 N16R8 · 4.2″ 400×300 四色电子纸
+> 框架：ESP-IDF v6.0
 
-**砚**是一台放在桌面上的低功耗信息终端。它不是一个「显示日程的相框」，而是一套**能在设备本地运行应用、可被远程指挥、刷坏了还能自己退回去**的固件平台——日程只是它上面跑的第一个应用。
+> 本仓库是个人二次开发，硬件参数与 SSD2683 初始化序列参考
+> [LazyYoun/youn-ink-fourcolor-firmware](https://github.com/LazyYoun/youn-ink-fourcolor-firmware)（MIT 许可）。
+> 与 Zectrix（极趣实验室）官方无所属关系，**不是官方固件**。
+> 刷机有变砖风险，动手前请先完整备份原始 Flash。
 
-上游 `youn-ink-fourcolor-firmware` 的显示驱动、Wi-Fi 配网、AP 传图、RawDraw 渲染全部原样保留，我们插进去一层：日程数据层、远程控制层、OTA 与回滚保护。改动可 `git diff 2bp` 逐行核对，上游代码几乎没有被改写。
-
-**硬件**：Zectrix NOTE4C — ESP32-S3 N16R8（16 MB Flash / 8 MB PSRAM）、4.2 英寸 400×300 黑白红黄四色屏（SSD2683，2bpp）、PCF8563 RTC、三物理键。
-
----
-
-## 为什么做这个
-
-原厂固件是一套「AI 助手 + 相册 + 天气」的展示型系统。对桌面设备来说，问题不在功能少，而在三件事：
-
-1. **没有一件每天真正要用的东西**。相册看三天就腻了，日程是唯一能让人每天抬头看一次的内容。
-2. **无法被外部指挥**。想换个页面、跳个日期，只能走到跟前按键。
-3. **没有失败退路**。刷错固件就是白屏，四色屏刷成黑白固件直接报废，只能拆机重烧。
-
-砚就是针对这三点补的。
+砚是一台放在桌面上的电子纸日程终端。它不做相册、不做天气、不做语音助手，只做一件事：
+**把今天该看的东西放在屏上，并且诚实告诉你这屏数据是什么时候的。**
 
 ---
 
-## 平台能力
+## 一、现状（先读这段）
 
-与「某个应用」无关、换任何应用都成立的那部分。
-
-| 层 | 实现 |
+| 项 | 状态 |
 |---|---|
-| **远程控制** | **局域网 HTTP 为主**：`/api/control` 切页面、跳日期、刷屏、休眠、读状态，6 位配对码鉴权（仅 AP 模式下发放）；**BLE 为备用**：同语义 JSON 命令走 0xF002，状态由 0xF004 notify 回传。两条通道共用同一个命令队列，蓝牙线程绝不触碰 framebuffer |
-| **固件更新** | Wi-Fi OTA 写备用槽，SHA256 校验，`/api/ota/*` 五个路由，`tools/ota_push.py` 一条命令完成推送 → 重启 → 验证 |
-| **回滚保护** | OTA 后进入 `PENDING_VERIFY`，必须同时拿到「主循环心跳 ≥5 次」**且**「EPD 真实刷新脉冲 ≥1 次」两个信号才确认为 VALID。白屏固件永远产生不了刷新脉冲，下次复位 bootloader 自动退回旧槽 |
-| **数据接口** | 新增路由直接挂到既有传图服务的 httpd 上（上限 12→24），不额外起服务 |
-| **电源** | 关掉四个电源脚的上拉（每脚约 70 µA，而深睡基线才 7 µA——原厂配置的漏电是基线的十倍） |
-| **中文字库** | 内置 GB2312 全集 6763 字（16px / 24px 双字重，1bpp），另挂 14213 字扩展字库覆盖 CJK 基本区其余字形，字体链自动回退 |
+| 硬件平台 | NOTE4C，屏幕/按键/RTC/电池已在实机上跑通 |
+| 上游基线固件 | **已烧录、已运行**：四色显示、CalDAV 拉取、按键、电量均实测通过 |
+| 本版本 `v0.2.0β` | **尚未编译、尚未烧机**。它是两条已实机运行的固件线合并后的结果，合并后只做过静态审查 |
+| OTA | **没有**。分区表预留了双 OTA 槽，但本固件没有接 OTA 逻辑，升级靠 USB 重烧 |
+| 凭据 | 本版全部置空。首次开机进配网热点，凭据由使用者现场填 |
+
+如果你要的是"clone 下来就能刷"的稳定固件，这个版本还不是。它是一份可读、可编译调试的源码，
+功能逻辑来自已验证的代码，但合并后的这一份没人替你编译过。
+
+### β 版做了什么
+
+`β` 是**脱敏版**：把某套具体部署里的 Wi-Fi、日程服务器地址与账号、服务器证书全部去掉，
+换成空占位符，代码逻辑一行未改。
+
+- Wi-Fi SSID / 密码置空 → 首次开机自动进入配网热点 `Yan-Setup`（密码 `yan12345`），
+  手机连上后打开 `http://192.168.4.1/` 填表保存。
+- 日程服务器地址 / 账号 / 密码置空 → 拉取逻辑在地址为空时直接跳过，不报错、不刷日志。
+  日程改走局域网 HTTP 推送（见下文 `/api/events`）。
+- 服务器证书文件清空为占位串。
 
 ---
 
-## 第一个应用：日程
+## 二、硬件
 
-| 能力 | 说明 |
+| 部件 | 规格 |
 |---|---|
-| 存储 | `/spiffs/events.json`，cJSON 序列化，写入先落临时文件再原子替换，防掉电半截 |
-| 三视图 | 日视图（日程卡片列表）/ 月视图（有日程的日子打彩色标记）/ 详情（标题、地点、备注自动换行） |
-| 四色语义 | 开庭=红，截止与提醒=黄，会议与普通=黑；选中项反白 |
-| 查询 | 按日期筛选、未完成优先、全天事件排最前、同日内按时间升序 |
-| 交互 | 上/下单击导航，BOOT 单击确认，BOOT 长按切视图；详情页长按标记完成 |
-| 局域网 API | `GET / POST / DELETE /api/events`、`/api/events/summary` |
-| 数据同步 | `tools/push_schedule.py` 支持 JSON 与 ICS 导入，标题关键词自动判定颜色 |
+| 主控 | ESP32-S3，16 MB Flash / 8 MB Octal PSRAM（N16R8） |
+| 屏幕 | 4.2 英寸 400×300，SSD2683，四色（黑/白/黄/红），2bpp，整帧 30,000 字节 |
+| 时钟 | PCF8563，I²C，独立纽扣电池；掉电标志（VL 位）会被读取，用于判断时间是否可信 |
+| 输入 | 三个物理键：确认（BOOT）、上、下 |
+| 其他 | 电量 ADC、充电检测、按键 LED、蜂鸣器（本固件未使用） |
 
-### 操作
-
-| 视图 | 上 / 下 | BOOT 单击 | BOOT 长按 |
-|---|---|---|---|
-| 日视图 | 前一天 / 后一天 | 进入详情（无日程则进月历） | 进入月历 |
-| 月视图 | 光标 ±7 天 | 选中日期并回到日视图 | 回到日视图 |
-| 详情 | 上一条 / 下一条 | 标记完成 / 取消完成 | 返回日视图 |
-
-开机默认停在**当天的日程列表**。双击上键仍可打开全局快速切换菜单，第一项就是「日程」。
+一个容易踩的坑：RTC 与 NFC 共用一条受控的 I²C 供电轨（GPIO42）。这条轨必须**常高**，
+拉低会让 I²C 全部超时、时间永远读不出来。见 `main/board.cc`。
 
 ---
 
-## 中文字库
+## 三、设计取向
 
-墨水屏没有抗锯齿，1bpp 位图字体是唯一选择——这也意味着每个字都要占固件空间。
+这套固件跟"功能越多越好"是反着走的，取舍都写在这里，方便你判断要不要用。
 
-| 字体 | 字号 | 覆盖 | 链接后体积 |
-|---|---|---|---|
-| `SourceHanSansSC_Regular_slim` | 16px / 1bpp | GB2312 6763 字 + ASCII + 中文标点 + 天气/货币/箭头/数学符号，共 6905 字符 | 325 KB |
-| `SourceHanSansSC_Medium_slim` | 24px / 1bpp | 同上 | 548 KB |
-| `SourceHanSansSC_Ext16` | 16px / 1bpp | CJK 基本区中 GB2312 未收录的 **14213 字** | 约 700 KB |
+**1. 固件级不进入深度睡眠。**
 
-GB2312 制定于 1980 年，6763 个汉字日常够用，但人名地名的生僻字（堃、玥、珺、喆、昇、镕…）全在扩展区。`Ext16` 补的就是这个缺口，通过 `lv_font_t::fallback` 链挂到正文字重后面：主字库命中就用主字库，缺字才落到扩展库。
+桌面设备是插着电的，深睡省不下什么，代价却是设备从网上消失。所以这份固件里
+`esp_deep_sleep_*` 与 `esp_sleep_enable_*` **一处都没有**，`light_sleep_enable = false`，
+tickless idle 也关掉。Wi-Fi、HTTP 服务、主循环始终在线。
 
-上游的 `rawdraw.cc` 原本是单字体查询（它手工预设了 `resolved_font`，绕过了 LVGL 自带的 fallback 机制），这里改成沿链查找，`DrawText` 与 `MeasureTextWidth` 两处同步修改，保证换行与省略号的宽度计算和实际渲染一致。
+屏幕的"省电"靠电子纸本身：刷完一帧发 `0x07 0xA5` 让面板断电保像，画面留在那里不动，
+不需要任何刷新来维持。**唯一的电费是刷屏**，所以刷屏只在内容真的变了时发生。
 
----
+**2. 砍掉一切跟这块屏无关的东西。**
 
-## 编译与刷写
+上游固件的大头是语音识别（ESP-SR + Opus）、LVGL 控件库、BLE 协议栈、Wi-Fi Mesh。
+这台设备只需要 Wi-Fi 和一块屏。全砍掉之后，固件体积和内存压力都回到可控范围，
+48 KB 的 HTTP/JSON 缓冲甚至得挪到 PSRAM 才不撑爆 `dram0_0_seg`。
 
-需要 **ESP-IDF 6.0**（上游 Demo 的构建环境）。Windows 下必须在 PowerShell 里跑，Git Bash 会被 MSys 路径检测拒绝。
+**3. 屏幕是"纸"，不是"显示器"。**
 
-```powershell
-. C:\esp\esp-idf\export.ps1
-$env:IDF_SKIP_CHECK_SUBMODULES = "1"
-cd firmware
-idf.py -DIDF_TARGET=esp32s3 build
-```
-
-用 `-DIDF_TARGET` 而不是 `set-target`，避开交互式确认。
-
-产物 `build/yan.bin`，当前 **3,257,584 B**，OTA 槽 4,128,768 B，占用 **78.9%**，余量约 871 KB。`tools/` 里的脚本除 `ble_control.py` 需要 `bleak` 外均只用标准库。
-
-**刷写前务必完整备份 16 MB Flash**：
-
-```bash
-python -m esptool --chip esp32s3 --port COMx read-flash 0x0 0x1000000 backup.bin
-python -m esptool --chip esp32s3 --port COMx --baud 460800 write-flash 0x0 build/yan.bin
-```
-
-合并镜像写 `0x0`，不要写 `0x20000`，更不要刷到黑白版 NOTE4。
+四色屏全刷一次十几秒，且面板刷新次数有限。所以这里没有动画、没有秒级刷新、
+没有"每分钟重画一遍时间"。状态栏的时间是**最后一次刷屏那一刻**的时间，
+它在两次刷新之间不会自己走动——这是硬件事实，固件不假装。
 
 ---
 
-## 推送日程
+## 四、屏幕上的信息
 
-设备连上 Wi-Fi 后在设置页开启局域网服务，记下 IP。
+### 三个视图
 
-```bash
-# 全量替换
-python tools/push_schedule.py --host 192.168.1.50 push events.json
+| 视图 | 内容 |
+|---|---|
+| **日视图**（默认） | 当天日程列表，卡片式，左侧一条分类色条；选中项反白；空状态给出提示 |
+| **月视图** | 周一起始的月历（最多 6 行）；有日程的日子在格内标出当天最早时间；今日描边；选中日反白 |
+| **详情** | 单条的标题、时间、地点、备注，自动换行；可标记完成 |
 
-# 从日历 ICS 导入
-python tools/push_schedule.py --host 192.168.1.50 push --ics calendar.ics
+### 四色语义
 
-# 单条新增
-python tools/push_schedule.py --host 192.168.1.50 add --date 2026-11-30 \
-    --time 09:30 --title "开庭" --category hearing --location "某某市中级人民法院"
+| 颜色 | 含义 |
+|---|---|
+| 红 | 开庭与最紧急事项 |
+| 黄 | 截止与提醒 |
+| 黑 | 会议、普通事项、正文 |
+| 白 | 背景与反白块 |
 
-python tools/push_schedule.py --host 192.168.1.50 list
-python tools/push_schedule.py --host 192.168.1.50 clear
+### 诚实显示
+
+状态栏右侧永远写着这屏数据的**真实来源时刻**：
+
+```
+07-14 21:40     今天 21:40 同步过
+未同步           从未成功同步过
+时间未校准         RTC 掉过电，还没校时
 ```
 
-`events.json` 示例：
+颜色参与表达：黑色＝新鲜，黄色＝偏旧，红色＝过期或从未同步。
+
+这条规则有一条硬约束：**只有真的和服务器对过账，才能写这个时间**。本地加载、标记完成、
+甚至是冷启动读盘，都不算同步（`EventStore::MarkSynced()` 只由 HTTP 推送与远端拉取调用）。
+否则断电离线的设备一上电就会显示"刚刚更新"，那是最坏的一种说谎。
+
+### 息屏
+
+空闲 60 秒自动息屏。息屏不切换任何视图，屏幕就停在离开前那一帧——像一张留在桌上的纸。
+按任意键唤醒，唤醒的那一次按键只用来点亮，不当作翻页。
+
+---
+
+## 五、按键
+
+| 视图 | 短按 | 长按 |
+|---|---|---|
+| 日视图 | 上/下移动选中；到头则翻前一天/后一天；确认进详情（无日程则进月历） | 确认键：在日视图与月历之间切换 |
+| 月视图 | 上/下按周移动（跨月自动切换）；确认进入所选日的日视图 | 上/下按月翻页 |
+| 详情 | 上/下切换同日其他条目 | 确认键：标记完成 / 取消完成 |
+
+长按阈值 800 ms，按键去抖在主循环里做（20 ms 轮询）。
+
+---
+
+## 六、网络与接口
+
+设备是 Wi-Fi STA。烧了 β 版第一次开机没有凭据，会起一个配网热点：
+
+- SSID `Yan-Setup`，密码 `yan12345`，地址 `http://192.168.4.1/`
+- 提交后写入 NVS 并重启，之后自动连网
+
+### HTTP API
+
+全部明文 JSON，无认证，**仅限可信局域网**。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/events` | 取全部日程（JSON 数组） |
+| POST | `/api/events` | 整体替换日程并落盘 |
+| GET | `/api/status` | `{"events":N,"version":V,"battery":85,"mv":3980,"charging":false,"view":0,"ip":"..."}` |
+| GET/POST | `/api/control?cmd=xxx` | 远程控制，见下表 |
+| POST | `/api/wifi` | 配网（`ssid` / `pass`，表单或查询串） |
+
+`cmd` 取值：`refresh`（重绘）、`today`（回今天）、`day` / `month` / `detail`（切视图）、
+`next` / `prev`（翻一条）、`aod`（进息屏）。
+
+`/api/control` 只对**内容真的会变**的命令置脏重绘；`aod` 没有视觉变化，不会白刷一次屏。
+
+### 日程 JSON
 
 ```json
 [
-  {"id":"h-001","date":"2026-11-30","time":"09:30","title":"开庭·某某合同纠纷",
-   "category":"hearing","location":"某某市中级人民法院","note":"带证据原件"},
-  {"id":"d-001","date":"2026-12-05","title":"上诉状提交截止",
-   "category":"deadline","note":"书记员处"}
+  {
+    "id": "evt-2026-07-14-0900",
+    "date": "2026-07-14",
+    "time": "09:00",
+    "title": "开庭",
+    "location": "第三审判庭",
+    "note": "带证据原件",
+    "category": "hearing",
+    "done": false
+  }
 ]
 ```
 
-`category` 取 `general` / `hearing` / `deadline` / `meeting` / `reminder`。留空或 `general` 时按标题关键词自动判断。
+`category` 取 `hearing`（开庭）/ `deadline`（截止）/ `meeting`（会议）/ `reminder`（提醒），
+其余值按普通事项处理；不填时按标题关键词猜。`time` 留空表示全天事件（排在最前）。
+`date` 必须是 `YYYY-MM-DD`，标题必需，其余字段可省。
 
----
+单次上限 64 条，超出部分会被静默丢弃。
 
-## 远程控制
-
-### HTTP（主通道）
-
-```bash
-python tools/http_control.py --host 192.168.1.50 status
-python tools/http_control.py --host 192.168.1.50 page schedule
-python tools/http_control.py --host 192.168.1.50 key down
-python tools/http_control.py --host 192.168.1.50 goto 2026-11-30 --view day
-python tools/http_control.py --host 192.168.1.50 refresh
-python tools/http_control.py --host 192.168.1.50 sleep
-```
-
-鉴权走 6 位配对码（存 NVS `yanctl`，仅 AP 模式下通过 `/api/pair` 发放），请求头带 token。`/api/control?cmd=help` 列出全部命令。
-
-### BLE（备用通道）
-
-手机或电脑搜 `InkScreen` 连接后写入 JSON：
-
-```json
-{"cmd":"page","page":"schedule"}
-{"cmd":"key","key":"down"}
-{"cmd":"goto","date":"2026-11-30","view":"day"}
-{"cmd":"refresh"}
-{"cmd":"sleep"}
-{"cmd":"status"}
-```
+推送一条命令即可让屏幕更新：
 
 ```bash
-pip install bleak
-python tools/ble_control.py status
-python tools/ble_control.py goto 2026-11-30 --view day
-python tools/ble_control.py watch      # 订阅 0xF004 状态通知
+curl -X POST --data-binary @events.json http://<设备IP>/api/events
 ```
 
-**跨线程是这里唯一的设计约束**：BLE 回调跑在 Bluedroid 的 BTC task 上，绝不能直接操作 framebuffer。所有命令入 FreeRTOS 队列（8 槽），由 UI 线程在 `Application::Run()` 里 `Drain()` 执行。状态快照 32 字节 little-endian，格式见 `common/ble_control.h`。
+### 日程也可以从 CalDAV 拉
 
-原厂广播间隔 20~40 ms（约 1 mA 底噪），已改到 1000~2000 ms。远程控制是低频按需操作，连接建立后控制器自动停广播。
+`main/ical.cc` 实现了 iCalendar 解析，走 `REPORT calendar-query` 拉取，
+取"过去 7 天 ~ 未来 120 天"的窗口。β 版该地址为空，功能处于关闭状态；
+要启用就在 `main/board_config.h` 里填写自己的 CalDAV 地址与凭据。
+
+拉取做了三层减负，都是纯客户端手段，不要求服务器配合：
+
+1. `getetag` 与 `Content-Length` 预判，响应超限直接丢弃整次响应（不让半截 iCal 覆盖完整日程）
+2. 常驻 HTTPS 句柄，省掉每次的 init、请求头设置与根证书包挂载
+3. 对 iCal 原文算哈希（并混入当天日期），原文与日期都没变就不解析、不写盘
+
+第 3 条的日期混入很关键：解析窗口是滚动的，跨零点必须重新解析一次，
+否则新进窗口的日程永远进不来、过期的永远出不去。
 
 ---
 
-## OTA 与回滚
+## 七、电源策略
 
-走 Wi-Fi HTTP——BLE 带宽传不动 3 MB 固件。
+设备常在线，不做深睡。低电量只能降频、关灯，**不能把设备变成一块砖**。
 
-### HTTP 接口（挂在既有 httpd，端口 80）
+| 电量 | CPU 上限 | 同步间隔 | LED |
+|---|---|---|---|
+| 充电中 / ≥50% | 240 MHz | 30 分钟 | 开 |
+| 20–49% | 160 MHz | 30 分钟 | 开 |
+| 5–19% | 80 MHz | 30 分钟 | 关 |
+| <5% | 80 MHz | 30 分钟 | 关（串口告警） |
 
-| 路由 | 用途 |
-|---|---|
-| `GET /api/ota/status` | 运行槽、镜像状态、会话进度、回滚标志 |
-| `POST /api/ota/begin` | `{"size":N,"sha256":"<64 位 hex>"}` 开会话、选备用槽 |
-| `POST /api/ota/data?offset=N` | 原始二进制分块，offset 必须严格连续 |
-| `POST /api/ota/commit` | `{"reboot":true}` 校验 + 切 boot 分区 + 重启 |
-| `POST /api/ota/abort` | 中止会话、释放 handle |
+Wi-Fi 用 `WIFI_PS_MAX_MODEM`：射频按 listen interval 醒来收包，**关联不断、HTTP 一直可达**，
+代价是推送延迟从百毫秒级涨到几百毫秒。桌面终端不在乎这点延迟。
 
-```bash
-python tools/ota_push.py --host 192.168.1.50 --check          # 看设备状态
-python tools/ota_push.py --host 192.168.1.50 build/yan.bin    # 推送 + 重启 + 自动验证
-python tools/ota_push.py --host 192.168.1.50 --abort
+主循环节拍：20 ms 轮询按键、每 5 秒心跳、每 10 秒检查到点日程、每 60 秒重采样电量、
+掉线后 120 秒重连。到点提醒用 8 槽指纹环形缓冲去重，多条同时段日程不会反复弹醒。
+
+---
+
+## 八、编译与烧录
+
+需要 **ESP-IDF v6.0**。
+
+```powershell
+# Windows PowerShell（Git Bash 下 export.sh 会报 MSys/Mingw is not supported）
+. C:\esp\esp-idf\export.ps1
+$env:IDF_SKIP_CHECK_SUBMODULES = "1"
+idf.py -DIDF_TARGET=esp32s3 build
+idf.py -p COMx flash monitor
 ```
 
-### 三道保护
+Linux / macOS 用 `source $IDF_PATH/export.sh`，命令相同。
 
-1. **只写备用槽**。`esp_ota_get_next_update_partition()` 选非运行槽，当前固件纹丝不动，`assets`（日程/照片）与 `nvs`（Wi-Fi 凭据）完全不动。
-2. **SHA256 双向校验**。推送端算一次，设备 commit 时再算一次，不一致直接 `esp_ota_abort`，坏镜像进不了 boot 分区。
-3. **双信号回滚确认**。心跳与 EPD 刷新脉冲缺一不可——渲染管线死了但主循环还在跑的固件，拿不到脉冲，不会被确认。
+`sdkconfig.defaults` 里已经写好了所有关键项：16 MB Flash、Octal PSRAM、
+自定义分区表、关 BLE/Mesh/语音、日志降到 WARN、USB-Serial-JTAG 作为 console。
+第一次 `idf.py build` 会据此生成 `sdkconfig`。
 
-Commit 时把目标槽写进 NVS，重启后若运行槽≠目标槽即判定发生回滚，日志和 `/api/ota/status` 都会报出来。
-
-### 白屏边界
-
-- **OTA 本身很难变砖**：写备用槽 + 双信号 + 自动回滚，三层保护。
-- **真正会白屏的是离线烧录刷错固件**（四色屏刷黑白固件、16 MB 分区刷 4 MB），回滚救不了，只能重烧。所以第一次上机必须备份 16 MB。
-- 上游开着 `CONFIG_BOOTLOADER_SKIP_VALIDATE_ALWAYS=y`。它**不影响 otadata 回滚状态机**（回滚靠 PENDING_VERIFY / VALID 标记，不是签名校验），但 flash 损坏的镜像也会被尝试启动。要极致可靠可以关掉，代价是启动变慢，且会连 `SKIP_VALIDATE_IN_DEEP_SLEEP` 一起关闭，需重新验证深睡启动时序。
+烧录前提醒一次：**先完整备份原始 Flash**，四色屏刷成别的固件可能直接白屏。
 
 ---
 
-## 改动清单
+## 九、目录结构
 
-**新增**
-
-- `firmware/main/common/schedule_storage.h/.cc` — SPIFFS + cJSON 存储、`/api/events` CRUD
-- `firmware/main/ui/renderers/rawdraw/schedule_renderer.h/.cc` — 日 / 月 / 详情三视图
-- `firmware/main/common/ble_control.h/.cc` — 跨任务命令队列
-- `firmware/main/common/http_control.h/.cc` — `/api/control`、`/api/pair`
-- `firmware/main/common/ota_manager.h/.cc` — OTA 会话 + 回滚确认
-- `firmware/main/components/78__xiaozhi-fonts/src/SourceHanSansSC_Ext16.c` — 14213 字扩展字库
-- `tools/push_schedule.py`、`tools/http_control.py`、`tools/ble_control.py`、`tools/ota_push.py`
-
-**修改**
-
-- `firmware/main/CMakeLists.txt` — 注册新增源文件
-- `firmware/main/ui/rawdraw_ui_manager.h/.cc` — 新页面 ID、渲染器注册、快捷切换项
-- `firmware/main/ui/renderers/rawdraw/ap_transfer_server.cc` — httpd 上限 12→24，挂载 `/api/events`、`/api/control`、`/api/ota/*`
-- `firmware/main/application.h/.cc` — 存储初始化、BLE 接通、OTA 心跳与渲染脉冲、数据变更回 UI 线程
-- `firmware/main/common/ble_gatt_service.cc` — 0xF004 状态通知、远程命令路由
-- `firmware/main/common/bluetooth_manager.cc` — 广播间隔 20~40 ms → 1~2 s
-- `firmware/main/rawdraw/rawdraw.cc` — 文本绘制改为沿 fallback 链查找字形
-- `firmware/main/boards/zectrix-s3-epaper-4.2/board_power_bsp.cc` — 关闭四个电源脚上拉
-- `sdkconfig.defaults.esp32s3` — 显式打开 BLE 4.2 特性（IDF 6.0 中与 5.0 互斥，默认配置会把 `esp_ble_gap_*` 编译掉）
-- `CMakeLists.txt` — `project(xiaozhi)` → `project(yan)`，产物改名 `yan.bin`
-
----
-
-## 已知限制
-
-1. **四色屏强制全刷**，一次 10 秒以上，底层有 12 秒刷新节流。页面切换和翻日都会等刷新完成，不要连续快按。局部快刷需要改 `refresh_task_loop()` 的 `should_full` 判定。
-2. **RTC 闹钟唤醒还没接**。PCF8563 的 `SetAlarm()` 现成，但上游 `EnterScheduledSleep()` 没有注册 GPIO5 的 EXT1 唤醒源，日程到点不会自动亮屏。补 `esp_sleep_enable_ext1_wakeup(1ULL << RTC_INT_GPIO, ESP_EXT1_WAKEUP_ANY_LOW)` 并在唤醒后重设闹钟即可。
-3. **深睡唤醒跳过 OTA 状态检查**。`SKIP_VALIDATE_IN_DEEP_SLEEP` 让深睡唤醒走快速路径，不做 PENDING_VERIFY→ABORTED 转换。回滚实际发生在 `esp_restart()` 这类正常复位，睡前 `ConfirmBootNow` 会在健康时主动确认。这个组合对启动时序敏感，真机上要专门跑一次 OTA→重启→回滚。
-4. **设备端不提供中文编辑**。日程靠局域网 API 推送，这是三键 + 慢刷屏下的合理取舍。
-5. **ICS 导入只取 `DTSTART`**，不处理 `RRULE` 重复规则和时区换算，按本地墙上时间解释。
-6. **BLE 仍是传统广播 + 1M PHY**。5.0 的 2M PHY 与扩展广播未启用——IDF 6.0 里 4.2 与 5.0 特性互斥，启用 5.0 会失去 `esp_ble_gap_*` 兼容层。
-7. **字体余量偏紧**。OTA 槽已占 78.9%，剩余 871 KB。24px 那套只有 GB2312，生僻字在详情页标题里会回退到 16px 的 `Ext16`（字形略小）。要根治需要把字体移出固件、走 assets 分区 + `esp_mmap_assets` 映射。
+```
+CMakeLists.txt          工程入口
+partitions.csv          16 MB 分区表：双 4 MB OTA 槽 + 剩余全部给 SPIFFS
+sdkconfig.defaults      编译期默认配置（PSRAM / Flash / 日志 / 电源）
+main/
+  main.cc               启动流程与常在线主循环
+  board.cc/.h           引脚、电源脚、按键扫描、LED、电池 ADC
+  board_config.h        ★ 部署配置集中在这里（Wi-Fi / CalDAV / 诊断开关）
+  rtc.cc/.h             PCF8563 走时与掉电检测
+  epd.cc/.h             SSD2683 四色驱动、整帧刷新、忙等超时
+  canvas.cc/.h          2bpp 画布：点、线、框、圆角、反白
+  font.cc/.h            裸字库读取与 UTF-8 排版
+  font_12/16/24.cc      约 6900 字形 × 3 档字号（GB2312 全集 + 标点符号）
+  store.cc/.h           日程内存镜像 + SPIFFS 原子写
+  ui.cc/.h              三个视图、状态栏、按键状态机、视图状态进 RTC
+  ical.cc/.h            iCalendar 解析（VEVENT / 时区 / 全天事件）
+  net.cc/.h             Wi-Fi STA/AP、HTTP 服务、SNTP、CalDAV 拉取
+  power.cc/.h           常在线电源策略（不深睡）
+  server_cert.cc/.h     服务器证书占位（β 版为空）
+tools/
+  gen_font.py           把字体文件转成本工程的裸字库格式
+components/
+  espressif__cjson/     cJSON（ESP-IDF v6 已把它移出核心组件，这里内置一份）
+```
 
 ---
 
-## 后续方向
+## 十、已知限制
 
-最终目标不是一块屏，而是**一套服务端带三台异构墨水屏**：
-
-| 设备 | 规格 | 现状 |
-|---|---|---|
-| 砚（NOTE4C） | ESP32-S3，400×300 四色，2bpp | 本仓库 |
-| 小纸 Pico | 4.7 英寸，684×1216，16 灰阶，需 ESP-IDF v6.1 | 独立项目 |
-| Kindle PW3 | Android App（law-calendar 2.6） | 独立项目 |
-
-服务端不重造，复用已经在跑的通道：Radicale 继续做日程真相源，VPS 上加一个 ICS → `events.json` 的转换器，设备只拉 JSON 并比对 8 字节摘要，摘要没变就不刷新、不亮屏。设计细节见 [`docs/SERVER-DESIGN.md`](docs/SERVER-DESIGN.md)，功耗预算与深睡时序见 [`docs/HANDOFF.md`](docs/HANDOFF.md)。
-
-近期可做：
-
-- 补 RTC 闹钟，开庭前 30 分钟自动唤醒
-- 月视图局部快刷
-- 真机跑通 OTA → 重启 → 回滚全链路（重点验证白屏固件能否被自动回滚）
-- 字体移出固件，换回 871 KB 余量
+- **没有 OTA**。分区表留了双槽，逻辑没写。升级＝USB 重烧。
+- **HTTP 接口无认证**，任何能访问到设备的人都能读日程、改日程、改 Wi-Fi。只应放在可信局域网。
+- **不支持重复日程（RRULE）**。iCal 里的循环事件只取第一条实例。
+- **日程上限 64 条**，CalDAV 响应上限 48 KB，超限是静默截断（截断的响应整次丢弃）。
+- **无灰阶**。四色屏只有四色，图片类内容会很难看，本固件不打算做图片。
+- **英文与数字用同一套中文字形**，字宽偏中方块，不好看但够用。
+- 生僻字（如"堃""珺""喆"）不在 GB2312 内，会显示为缺字框。
 
 ---
 
-## 上游与许可
+## 十一、许可与致谢
 
-上游项目：[LazyYoun/youn-ink-fourcolor-firmware](https://github.com/LazyYoun/youn-ink-fourcolor-firmware)，基线提交 `8907e59`（分支 `2bp`），MIT 双许可。显示驱动、Wi-Fi 管理、AP 配图页、RawDraw 渲染框架、`esp_lvgl_port` 集成均来自上游，本仓库只在其上增补。
+本仓库代码以 **MIT** 许可发布，见 `LICENSE`。
 
-本仓库同样以 MIT 许可发布。**这不是官方固件**，与 Zectrix 无所属关系，刷写风险自负。
+硬件事实来源：[LazyYoun/youn-ink-fourcolor-firmware](https://github.com/LazyYoun/youn-ink-fourcolor-firmware)
+（MIT，Copyright © 2026 macheng2017）——引脚定义、SSD2683 刷新序列、四色编码、
+电池分压标定均取自该项目，业务代码与架构为本仓库重写。
+
+内置 cJSON 组件来自 [espressif/idf-extra-components](https://github.com/espressif/idf-extra-components)（MIT）。

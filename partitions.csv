@@ -1,0 +1,12 @@
+﻿# 砚（Yan）分区表 — 16 MB Flash
+#
+# 与上游的关键差异：双 OTA 槽各 4 MB（上游 4032K），剩余全部给 storage。
+# 字体与日程都放 storage，走 SPIFFS，不占 OTA 槽——这样扩字库不必重刷固件。
+#
+# Name,   Type, SubType,  Offset,    Size
+nvs,      data, nvs,      0x9000,    0x6000,
+otadata,  data, ota,      0xf000,    0x2000,
+phy_init, data, phy,      0x11000,   0x1000,
+ota_0,    app,  ota_0,    0x20000,   0x400000,
+ota_1,    app,  ota_1,    0x420000,  0x400000,
+storage,  data, spiffs,   0x820000,  0x7e0000,
